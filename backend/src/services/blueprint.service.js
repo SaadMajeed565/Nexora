@@ -1,6 +1,7 @@
 const { generateText, Output } = require('ai');
 const { createGoogleGenerativeAI } = require('@ai-sdk/google');
 const { z } = require('zod');
+const { resolveModel } = require('./modelRouter.service');
 
 // The blueprint contract (FR-2.2, SRS 3.4.4). One source of truth: the AI
 // generates against it, and the review endpoint validates edits against it.
@@ -84,7 +85,7 @@ async function generateBlueprint(prompt) {
     throw err;
   }
   const google = createGoogleGenerativeAI({ apiKey: process.env.GEMINI_API_KEY });
-  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const model = resolveModel({ task: 'blueprint' });
   // AI SDK v7: generateObject is deprecated — structured output now goes
   // through generateText with an Output.object setting.
   const { output } = await generateText({

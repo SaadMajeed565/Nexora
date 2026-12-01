@@ -1,12 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { getLibraryAgent, getUserAgent } from '../services/library.service';
+import BuildPanel from '../components/BuildPanel';
+import DeploymentPanel from '../components/DeploymentPanel';
+import VersionsPanel from '../components/VersionsPanel';
+import KnowledgeBasePanel from '../components/KnowledgeBasePanel';
+import GovernancePanel from '../components/GovernancePanel';
+import ModelPanel from '../components/ModelPanel';
 import { fetchWorkspaces } from '../services/auth.service';
 import { streamChat, listConversations, getConversation, deleteConversation } from '../services/chat.service';
 
 export default function Chat() {
   const { agentId } = useParams();
   const [agent, setAgent] = useState(null);
+  const [isOwnAgent, setIsOwnAgent] = useState(false);
   const [conversations, setConversations] = useState([]);
   const [conversationId, setConversationId] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -18,9 +25,17 @@ export default function Chat() {
 
   useEffect(() => {
     getUserAgent(agentId)
-      .then(setAgent)
+      .then((loaded) => {
+        setAgent(loaded);
+        setIsOwnAgent(true);
+      })
       .catch(() =>
-        getLibraryAgent(agentId).then(setAgent).catch(() => setError('Could not load the agent.'))
+        getLibraryAgent(agentId)
+          .then((loaded) => {
+            setAgent(loaded);
+            setIsOwnAgent(false);
+          })
+          .catch(() => setError('Could not load the agent.'))
       );
     listConversations(agentId).then(setConversations).catch(() => {});
     fetchWorkspaces()
@@ -163,6 +178,13 @@ export default function Chat() {
           </header>
 
           {error && <p className="nx-alert-error mt-4">{error}</p>}
+
+          {isOwnAgent && agent.isPrebuilt === false && <BuildPanel agentId={agentId} />}
+          {isOwnAgent && agent.isPrebuilt === false && <DeploymentPanel agentId={agentId} />}
+          {isOwnAgent && agent.isPrebuilt === false && <VersionsPanel agentId={agentId} />}
+          {isOwnAgent && agent.isPrebuilt === false && <KnowledgeBasePanel agentId={agentId} />}
+          {isOwnAgent && agent.isPrebuilt === false && <GovernancePanel agentId={agentId} />}
+          {isOwnAgent && agent.isPrebuilt === false && <ModelPanel agentId={agentId} />}
 
           <div className="nx-panel mt-5 flex h-[70vh] min-h-[420px] flex-col overflow-hidden">
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">

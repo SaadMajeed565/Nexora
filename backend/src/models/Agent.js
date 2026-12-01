@@ -20,6 +20,13 @@ const agentSchema = new mongoose.Schema(
     sourceAgent: { type: mongoose.Schema.Types.ObjectId, ref: 'Agent' },
     sourceBlueprint: { type: mongoose.Schema.Types.ObjectId, ref: 'Blueprint' },
     status: { type: String, enum: ['active', 'paused', 'draft'], default: 'active' },
+    // Per-agent model override (Phase 2E model routing): a Gemini
+    // model id, or '' for no override (platform routing decides).
+    model: { type: String, default: '' },
+    governance: {
+      disabledToolkits: { type: [String], default: [] },
+      writePolicy: { type: String, enum: ['allow', 'confirm', 'deny'], default: 'allow' },
+    },
   },
   { timestamps: true }
 );

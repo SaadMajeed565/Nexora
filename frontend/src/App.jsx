@@ -10,6 +10,8 @@ import BlueprintReview from './pages/BlueprintReview';
 import AgentLibrary from './pages/AgentLibrary';
 import AgentDetail from './pages/AgentDetail';
 import Chat from './pages/Chat';
+import Connections from './pages/Connections';
+import AuditLog from './pages/AuditLog';
 
 function ProtectedRoute({ children }) {
   const { token } = useAuth();
@@ -28,6 +30,8 @@ export default function App() {
         <Route path="/blueprints/:id" element={<BlueprintReview />} />
         <Route path="/library" element={<AgentLibrary />} />
         <Route path="/library/:id" element={<AgentDetail />} />
+        <Route path="/connections" element={<Connections />} />
+        <Route path="/audit-log" element={<AuditLog />} />
         <Route path="/chat/:agentId" element={<Chat />} />
         <Route path="/" element={<Navigate to="/dashboard" replace />} />
       </Route>

@@ -6,6 +6,8 @@ const NAV = [
   { to: '/studio', label: 'Studio' },
   { to: '/blueprints', label: 'Blueprints' },
   { to: '/library', label: 'Library' },
+  { to: '/connections', label: 'Connections' },
+  { to: '/audit-log', label: 'Audit Log' },
 ];
 
 export default function Layout() {

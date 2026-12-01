@@ -3,12 +3,14 @@
 // every platform (toolkit) its own tool list uses — an agent that uses
 // Gmail gets search, read AND send, not only the tools its workflow
 // names. Credentials come from the backend environment (the operator's
-// own accounts) until the per-user secrets vault lands in Phase 2; a
+// own accounts), with per-user vault credentials
+// (options.credentialsByToolkit) now overriding the env ones per
+// toolkit; a
 // platform whose credentials are not configured is simply not offered,
 // and platforms that need no credentials (schedule, http, webhook)
 // always run.
 //
-// The catalog is loaded defensively: it eagerly requires all 88 tool
+// The catalog is loaded defensively: it eagerly requires all 194 tool
 // files, so one missing optional package (e.g. nodemailer not yet
 // installed) must never take the whole server down — chat simply runs
 // talk-only and the log says why, until `npm install` fixes it.
@@ -84,21 +86,51 @@ function getAgentToolkits(agent) {
   ];
 }
 
+const { selectToolsForChat } = require('./toolSearch');
+const { getGovernance } = require('../services/governance.service');
+
 // AI SDK tools for a chat with this agent: all catalog tools of the
 // agent's platforms whose credentials are configured. Returns {} when
 // the agent has no runnable platform, and chat then runs talk-only,
 // exactly as it did before live tools existed.
-async function buildChatTools(agent) {
+//
+// When the runnable set is large, tool search (agent/toolSearch.js)
+// narrows it per turn to the tools this conversation actually needs —
+// options.query is the recent conversation text, options.stickyIds the
+// tools this conversation already used. Small sets pass through whole.
+async function buildChatTools(agent, options = {}) {
   if (!buildAiSdkTools) return {};
-  const toolkits = getAgentToolkits(agent);
+  const governance = getGovernance(agent);
+  const disabled = new Set(governance.disabledToolkits);
+  const toolkits = getAgentToolkits(agent).filter((t) => !disabled.has(t));
   if (!toolkits.length) return {};
   const all = configuredCredentials();
   const credentialsByToolkit = {};
   for (const toolkit of toolkits) {
     if (all[toolkit]) credentialsByToolkit[toolkit] = all[toolkit];
   }
+  if (options.credentialsByToolkit) { for (const toolkit of toolkits) { const v = options.credentialsByToolkit[toolkit]; if (v && typeof v === 'object' && Object.keys(v).length) credentialsByToolkit[toolkit] = v; } }
   if (!Object.keys(credentialsByToolkit).length) return {};
-  const allow = catalog.filter((t) => toolkits.includes(t.toolkit)).map(toolId);
+  const runnable = catalog.filter(
+    (t) => toolkits.includes(t.toolkit) && credentialsByToolkit[t.toolkit]
+  );
+  const selected = await selectToolsForChat({
+    tools: runnable,
+    query: options.query,
+    stickyIds: options.stickyIds,
+    embedFn: options.embedFn,
+  });
+  const allow = selected.map(toolId);
+  // Governance write policy: 'allow' (or missing) passes NO confirm,
+  // so writes run freely exactly as before. 'deny' and 'confirm' both
+  // pass a confirm that always refuses — in this UI 'confirm' degrades
+  // to block-with-notice because chat has no interactive approval
+  // channel; the stored value stays distinct so a future approval
+  // prompt can honour it without a data change.
+  if (governance.writePolicy === 'deny' || governance.writePolicy === 'confirm') {
+    const confirm = async () => false;
+    return buildAiSdkTools({ credentialsByToolkit, allow, confirm });
+  }
   return buildAiSdkTools({ credentialsByToolkit, allow });
 }
 

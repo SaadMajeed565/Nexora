@@ -9,6 +9,9 @@ const {
   RECENT_WINDOW,
 } = require('../services/chat.service');
 const { describeTool } = require('../agent/chatTools');
+const { noteToolsUsed } = require('../agent/toolSearch');
+const { getCredentialsByToolkit } = require('../services/vault.service');
+const knowledgeService = require('../services/knowledge.service');
 
 // UC-16: send a message and stream the agent's reply back as SSE.
 // The user message is saved first; the assistant reply is saved once the
@@ -72,10 +75,33 @@ async function sendMessage(req, res, next) {
       memoryBlock = '';
     }
 
+    // Knowledge base (Phase 2E): chunks from documents the owner
+    // uploaded to this agent, retrieved by similarity to this message
+    // and appended to the system prompt as a labelled block. Best-
+    // effort — any failure leaves the block empty and the chat runs
+    // exactly as it did before.
+    let knowledgeBlock = '';
+    try {
+      knowledgeBlock = await knowledgeService.retrieveKnowledgeBlock({
+        agentId: agent._id,
+        message,
+        queryEmbedding: userEmbedding,
+      });
+    } catch (err) {
+      knowledgeBlock = '';
+    }
+
+    let vaultCredentials = {};
+    try { vaultCredentials = await getCredentialsByToolkit(req.user._id); } catch (err) { vaultCredentials = {}; }
+
     let reply = '';
     const toolsUsed = [];
     try {
-      const result = await streamChatReply(agent, history, memoryBlock);
+      const result = await streamChatReply(agent, history, memoryBlock, {
+        conversationId: conversation._id.toString(),
+        credentialsByToolkit: vaultCredentials,
+        knowledgeBlock,
+      });
       res.writeHead(200, {
         'Content-Type': 'text/event-stream',
         'Cache-Control': 'no-cache',
@@ -92,6 +118,9 @@ async function sendMessage(req, res, next) {
         } else if (part.type === 'tool-call') {
           const info = describeTool(part.toolName);
           toolsUsed.push(info.name);
+          // Remember the tool for this conversation, so tool search
+          // keeps it attached on later turns (chained work).
+          noteToolsUsed(conversation._id.toString(), [part.toolName]);
           res.write(
             `data: ${JSON.stringify({ tool: { id: part.toolName, name: info.name, toolkit: info.toolkit, status: 'running' } })}\n\n`
           );

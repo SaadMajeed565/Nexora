@@ -18,6 +18,15 @@ trello, jira, stripe, shopify, woocommerce). HubSpot is back IN — the user's
 2026-11-27 list names it explicitly, superseding the 2026-11-25 removal.
 Google Docs (added 2026-11-25) stays. New total: 35 toolkits, 88 tools.
 
+Revision 2026-12-01 (user): add the missing mostly-used services. 30 new
+toolkits are added (zoom, calendly, asana, clickup, monday, todoist, paypal,
+square, quickbooks, xero, mailchimp, sendgrid, zendesk, intercom, freshdesk,
+dropbox, onedrive, wordpress, youtube, webflow, twilio, elevenlabs, typeform,
+google-forms, zoho, docusign, google-analytics, pdf, s3, google-maps), plus
+one tool added to openai (Transcribe audio — Whisper). Most use Node's
+built-in fetch (no new SDK); pdf uses pdfkit + pdf-parse, s3 uses the official
+AWS SDK v3. New total: 65 toolkits, 194 tools.
+
 Each tool = one function the generated agent can call. The Builder (Module 4)
 picks tools from this catalog and generates the code that calls them. The
 toolkit names below are the exact strings the Blueprint schema, the matching
@@ -326,10 +335,181 @@ Serving external customers may require Google's app verification and possibly
 a security assessment. Check Google's current requirements before promising
 Gmail to customers. (Product note, not a code issue.)
 
+## Mostly-used expansion (2026-12-01)
+
+### zoom (built-in fetch, Server-to-Server OAuth)
+- Create meeting — schedule a meeting
+- List meetings — list scheduled meetings
+- Get meeting — one meeting's details
+- Delete meeting — delete a meeting
+
+### calendly (built-in fetch, API token)
+- List event types — the account's booking page types
+- List events — scheduled events
+- List invitees — who booked an event
+
+### asana (built-in fetch, personal access token)
+- List projects — all projects
+- List tasks — tasks in a project
+- Create task — add a task to a project
+- Update task — rename, complete or edit a task
+
+### clickup (built-in fetch, API token)
+- List teams — workspaces the token can see
+- List tasks — tasks in a list
+- Create task — add a task to a list
+- Update task — rename or change a task's status
+
+### monday (built-in fetch, GraphQL, API token)
+- List boards — all boards
+- List items — items on a board
+- Create item — add an item to a board
+
+### todoist (built-in fetch, API token)
+- List projects — all projects
+- List tasks — active tasks, optionally by project
+- Create task — add a task
+- Close task — mark a task complete
+
+### paypal (built-in fetch, OAuth client credentials)
+- Create order — start a checkout order
+- Get order — one order's details
+- Capture order — capture payment for an approved order
+- Refund capture — refund a completed capture
+
+### square (built-in fetch, access token)
+- Create payment — charge a payment source
+- List payments — recent payments
+- Get payment — one payment's details
+- Refund payment — refund a payment
+
+### quickbooks (built-in fetch, OAuth access token)
+- Get company info — the connected company
+- List invoices — query invoices
+- Create invoice — invoice a customer
+- Create customer — add a customer
+
+### xero (built-in fetch, OAuth access token)
+- List contacts — contacts in the organisation
+- Create contact — add a contact
+- List invoices — invoices in the organisation
+- Create invoice — raise an accounts-receivable invoice
+
+### mailchimp (built-in fetch, API key)
+- List audiences — mailing lists
+- Add subscriber — add a member to an audience
+- Create campaign — draft an email campaign
+- Send campaign — send a drafted campaign
+
+### sendgrid (built-in fetch, API key)
+- Send email — send mail through SendGrid
+- Add contact — add a marketing contact
+- List lists — marketing lists
+
+### zendesk (built-in fetch, email + API token)
+- List tickets — support tickets
+- Get ticket — one ticket's details
+- Update ticket — change status, priority or assignee
+- Reply to ticket — post a public reply
+
+### intercom (built-in fetch, access token)
+- List conversations — inbox conversations
+- Get conversation — one conversation with its parts
+- Reply to conversation — reply as an admin
+- Close conversation — close a conversation
+
+### freshdesk (built-in fetch, API key)
+- List tickets — support tickets
+- Get ticket — one ticket's details
+- Reply to ticket — reply on a ticket
+- Update ticket — change status or priority
+
+### dropbox (built-in fetch, access token; file contents as base64)
+- List files — list a folder
+- Upload file — upload a file
+- Download file — download a file as base64
+- Delete file — delete a file or folder
+
+### onedrive (built-in fetch, Microsoft Graph access token; file contents as base64)
+- List files — list drive items
+- Upload file — upload a file
+- Download file — download a file as base64
+- Delete file — delete a drive item
+
+### wordpress (built-in fetch, application password)
+- List posts — blog posts
+- Create post — publish or draft a post
+- Update post — edit a post
+
+### youtube (`googleapis`, Google OAuth)
+- List channel videos — the connected channel's videos
+- Get video stats — views, likes, comments for a video
+- Upload video — upload a video (base64 content)
+- Post comment — comment on a video
+
+### webflow (built-in fetch, API token)
+- List sites — sites on the account
+- List collections — CMS collections of a site
+- List items — items in a collection
+- Create item — add a CMS item
+
+### twilio (built-in fetch, account SID + auth token)
+- Send SMS — send a text message
+- List messages — recent messages
+- Get message — one message's status and body
+
+### elevenlabs (built-in fetch, API key)
+- Text to speech — turn text into spoken audio (returns base64 audio)
+- List voices — available voices
+
+### typeform (built-in fetch, personal access token)
+- List forms — all forms
+- Get form — a form's structure
+- List responses — submitted responses
+
+### google-forms (`googleapis`, Google OAuth)
+- Get form — a form's structure
+- List responses — submitted responses
+
+### zoho (built-in fetch, OAuth access token — Zoho CRM)
+- List records — records in a module (Leads, Contacts, Deals, ...)
+- Create record — add a record to a module
+- Update record — change a record
+- Search records — search a module by criteria
+
+### docusign (built-in fetch, OAuth access token)
+- Send envelope — send a template for signing
+- List envelopes — recent envelopes
+- Get envelope — one envelope's status
+
+### google-analytics (`googleapis`, Google OAuth — GA4)
+- Run report — sessions and other metrics by dimension over a date range
+- Run realtime report — active users and other realtime metrics
+
+### pdf (pdfkit + pdf-parse; no credentials)
+- Generate PDF — build a simple PDF from a title and text (returns base64)
+- Extract text — pull the text out of a PDF (base64 in)
+
+### s3 (`@aws-sdk/client-s3`, access key + secret; S3-compatible endpoints supported)
+- Upload file — put an object (base64 content)
+- Download file — get an object as base64
+- List files — list objects in a bucket
+- Delete file — delete an object
+- Signed URL — a temporary download link
+
+### google-maps (built-in fetch, API key)
+- Search places — find places by text query
+- Place details — address, phone, rating, hours for a place
+- Geocode address — turn an address into coordinates
+
+### openai — added 2026-12-01
+- Transcribe audio — Whisper speech-to-text (base64 audio in, text out)
+
 ## Count
 
-35 toolkits, 88 tools — the original 10 toolkits / 29 tools plus the
-2026-11-27 expansion batch (25 toolkits, 59 tools).
+65 toolkits, 194 tools — the original 10 toolkits / 29 tools plus the
+2026-11-27 expansion batch (25 toolkits, 59 tools) plus the 2026-12-01
+mostly-used batch (30 toolkits, 106 tools).
 HubSpot was removed on 2026-11-25 (replaced by Google Sheets for leads) and
 re-added on 2026-11-27 at the user's word — both statements stay in this doc
 as the decision record.

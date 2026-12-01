@@ -1,6 +1,31 @@
 const { streamText, embed, stepCountIs } = require('ai');
 const { createGoogleGenerativeAI } = require('@ai-sdk/google');
 const { buildChatTools } = require('../agent/chatTools');
+const { resolveModel } = require('./modelRouter.service');
+const { getStickyToolIds } = require('../agent/toolSearch');
+
+// The text tool search ranks against: the last two user messages plus
+// the last assistant reply, so a short follow-up ("yes, refund it")
+// still carries the topic it refers to. Capped so the embedding input
+// stays small.
+function buildToolQuery(history) {
+  if (!Array.isArray(history)) return '';
+  const picked = [];
+  let users = 0;
+  let assistants = 0;
+  for (let i = history.length - 1; i >= 0 && (users < 2 || assistants < 1); i--) {
+    const m = history[i];
+    if (!m || typeof m.content !== 'string') continue;
+    if (m.role === 'user' && users < 2) {
+      picked.unshift(m.content);
+      users += 1;
+    } else if (m.role === 'assistant' && assistants < 1) {
+      picked.unshift(m.content);
+      assistants += 1;
+    }
+  }
+  return picked.join('\n').slice(0, 1200);
+}
 
 // The agent's identity becomes the system prompt: name, description,
 // capabilities, tools, workflow, and fallback — in plain sentences. Tool
@@ -141,20 +166,33 @@ function buildMemoryBlock(messages) {
 // the system prompt. When the agent has a runnable platform, its tools
 // are attached for real and the model may call them over several steps;
 // tool failures degrade to talk-only, never break the chat.
-async function streamChatReply(agent, history, memoryBlock = '') {
+async function streamChatReply(agent, history, memoryBlock = '', options = {}) {
   if (!process.env.GEMINI_API_KEY) {
     const err = new Error('AI service not configured: set GEMINI_API_KEY in backend/.env');
     err.status = 503;
     throw err;
   }
   const google = createGoogleGenerativeAI({ apiKey: process.env.GEMINI_API_KEY });
-  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
+  const model = resolveModel({ task: 'chat', agent });
   let system = memoryBlock
     ? `${buildSystemPrompt(agent)}\n\n${memoryBlock}`
     : buildSystemPrompt(agent);
+  // Knowledge base (Phase 2E): chunks retrieved from the agent's
+  // uploaded documents, appended after the memory block. An empty or
+  // absent block leaves the system prompt byte-identical to before.
+  if (typeof options.knowledgeBlock === 'string' && options.knowledgeBlock) {
+    system += '\n\n' + options.knowledgeBlock;
+  }
   let tools = {};
   try {
-    tools = await buildChatTools(agent);
+    tools = await buildChatTools(agent, {
+      query: buildToolQuery(history),
+      stickyIds: options.conversationId
+        ? getStickyToolIds(options.conversationId)
+        : [],
+      embedFn: options.embedFn,
+      credentialsByToolkit: options.credentialsByToolkit,
+    });
   } catch (err) {
     tools = {};
   }
@@ -173,6 +211,7 @@ async function streamChatReply(agent, history, memoryBlock = '') {
 
 module.exports = {
   buildSystemPrompt,
+  buildToolQuery,
   streamChatReply,
   embedText,
   cosineSimilarity,
