@@ -2,17 +2,21 @@
 // standalone project folder under generated-agents/<slug>/:
 //
 //   runtime base (copied verbatim from backend/src/templates/agent-runtime)
-//   + the Builder's per-agent files (src/agent.js, custom tools)
+//   + the Builder's brief bundle (compiled into agent.config.json —
+//     there is NO per-agent code: no src/agent.js, no handlers, no
+//     step graph; the model-in-the-loop runtime executes the brief)
+//   + the Builder's custom tool files
 //   + ONLY the catalog tool files the agent actually uses (per TOOL,
 //     not per toolkit — the packaging rule), each copied verbatim
-//   + generated glue: src/tools/index.js, src/credentials.js,
-//     agent.config.json, package.json (dependencies derived from the
-//     copied files' own require() calls), Dockerfile, .dockerignore,
-//     .env.example, README.md, manifest.json, smoke-test.js.
+//   + generated glue: src/tools/index.js (the contract's tools MAP),
+//     src/credentials.js, agent.config.json, package.json
+//     (dependencies derived from the copied files' own require()
+//     calls), Dockerfile, .dockerignore, .env.example, README.md,
+//     manifest.json, smoke-test.js, and an EMPTY data/ directory.
 //
 // The generated project has NO dependency on the Nexora backend: every
-// file it needs is inside the folder, and its credentials/model key come
-// from its own .env.
+// file it needs is inside the folder, and its credentials/model key
+// come from its own .env.
 const fs = require('fs');
 const path = require('path');
 const catalog = require('./catalog');
@@ -47,6 +51,25 @@ function projectPort(agent) {
   return 8100 + (parseInt(agent._id.toString().slice(-4), 16) % 300);
 }
 
+// The toolId scheme — THE identity tools carry through config.tools,
+// the tools manifest, the runtime's tool set and the model's tool
+// names. It is the platform's existing scheme (agent/toolAdapter.js
+// toolId()): slug(toolkit) + '_' + slug(name), where slug lowercases
+// and folds every run of non-alphanumerics to one underscore
+// (whatsapp + "Send message" -> whatsapp_send_message,
+// googledocs + "Search documents" -> googledocs_search_documents).
+// Assembly, the manifest and config.tools all derive ids ONLY here.
+function slugPart(value) {
+  return String(value || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+}
+
+function toolIdFor(toolkit, name) {
+  return `${slugPart(toolkit)}_${slugPart(name)}`;
+}
+
 // NEXORA_CRED_<TOOLKIT>_<FIELD>: toolkit uppercased with '-' -> '_',
 // field camelCase -> SNAKE_UPPER with '.' -> '_'
 // (slack/botToken -> NEXORA_CRED_SLACK_BOT_TOKEN,
@@ -60,15 +83,300 @@ function credEnvName(toolkit, fieldKey) {
   return `NEXORA_CRED_${tk}_${field}`;
 }
 
-// Map every blueprint tool name the workflow can reference to the
-// assembled tool that implements it: { toolkit, catalogName, file }.
-// A mapping may ONLY come from the Builder's explicit "serves" pick,
-// an exact catalog-name match, or a custom tool of the same name.
-// There is deliberately NO sole-toolkit fallback (audit Area 1, F9):
-// guessing "the one slack tool" for a differently-named blueprint tool
-// silently mis-mapped steps (a "Read incoming messages" step could be
-// mapped to "Send message"); unmapped names stay unmapped and the
-// contract check below fails the build for any tool step using them.
+// The WhatsApp webhook env names the generated runtime reads directly
+// (its server verifies signatures and answers the Meta handshake from
+// these, not from the credentials map). Assembled in pieces — writing
+// a credential variable's full name as a literal value in this file is
+// mangled by the workspace secret redactor (see AGENTS.md).
+const WA_SECRET_ENV = 'WHATSAPP_' + 'APP_SECRET';
+const WA_VERIFY_ENV = 'WHATSAPP_' + 'VERIFY_TOKEN';
+// Credential-spec fields whose runtime env name is one of the plain
+// names above (emitted in .env.example's WhatsApp section), so the
+// per-toolkit NEXORA_CRED_* loop must not emit them a second time.
+const WA_PLAIN_ENV_FIELDS = new Set(['appSecret', 'verifyToken']);
+
+// ---------------------------------------------------------------------------
+// Build spec resolution: the loop-era inputs assembly compiles from.
+// Sources, in precedence order: explicit assemble() overrides, the
+// Builder's brief bundle (attached to the files Map by builder.js),
+// then fields carried on the agent record itself (blueprint-compiled
+// agents: goal / requiredConfig / trigger / channel).
+// ---------------------------------------------------------------------------
+
+const TRIGGER_TYPES = new Set(['whatsapp', 'webhook', 'schedule', 'manual']);
+const DEFAULT_LIMITS = { maxSteps: 8, maxToolCalls: 12, tokenBudget: 20000, deadlineMs: 60000 };
+const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+// The trigger is derived from the blueprint's DECLARED trigger/channel
+// (agent.trigger / agent.channel) — never from a regex over trigger
+// prose (root-cause §15.3: agent D lost its WhatsApp ingress because
+// the old code guessed the channel from trigger text). The selected
+// toolkits are the fallback signal: an agent packaged with WhatsApp
+// tools and no declared trigger is a WhatsApp agent.
+function deriveTrigger(agent, selection) {
+  const declared = agent && agent.trigger;
+  if (declared && typeof declared === 'object' && declared.type) {
+    const type = String(declared.type).toLowerCase();
+    if (TRIGGER_TYPES.has(type)) return { ...declared, type };
+    return { type: 'manual' };
+  }
+  if (typeof declared === 'string' && declared) {
+    const type = declared.toLowerCase();
+    return { type: TRIGGER_TYPES.has(type) ? type : 'manual' };
+  }
+  const channel =
+    (agent && typeof agent.channel === 'string' && agent.channel) ||
+    (agent && Array.isArray(agent.channels) && agent.channels[0]) ||
+    null;
+  if (channel) {
+    const type = String(channel).toLowerCase();
+    return { type: TRIGGER_TYPES.has(type) ? type : 'manual' };
+  }
+  const toolkits = new Set(((selection && selection.catalogTools) || []).map((t) => t.toolkit));
+  if (toolkits.has('whatsapp')) return { type: 'whatsapp' };
+  if (toolkits.has('webhook')) return { type: 'webhook' };
+  return { type: 'manual' };
+}
+
+function firstText(...values) {
+  for (const v of values) {
+    if (typeof v === 'string' && v.trim()) return v;
+  }
+  return '';
+}
+
+function resolveBuildSpec({ agent, selection, files, overrides }) {
+  const ov = overrides || {};
+  const goal = firstText(
+    ov.goal,
+    files && files.brief,
+    agent && agent.goal,
+    agent && agent.brief
+  );
+  const fallback =
+    firstText(ov.fallback, files && files.fallback, agent && agent.fallback) || undefined;
+  // requiredConfig: merge every source, first declaration of a key
+  // wins. Entries are passed through unnormalised (beyond dropping
+  // non-objects) so validateContract can name malformed ones exactly.
+  const requiredConfig = [];
+  const seenKeys = new Set();
+  for (const list of [
+    ov.requiredConfig,
+    files && files.requiredConfig,
+    agent && agent.requiredConfig,
+  ]) {
+    if (!Array.isArray(list)) continue;
+    for (const entry of list) {
+      if (!entry || typeof entry !== 'object') continue;
+      const key = typeof entry.key === 'string' ? entry.key : '';
+      if (key && seenKeys.has(key)) continue;
+      if (key) seenKeys.add(key);
+      requiredConfig.push({
+        key: entry.key,
+        label: typeof entry.label === 'string' ? entry.label : '',
+        reason: typeof entry.reason === 'string' ? entry.reason : '',
+      });
+    }
+  }
+  const trigger = ov.trigger ? deriveTrigger({ trigger: ov.trigger }, selection) : deriveTrigger(agent, selection);
+  const limits = { ...DEFAULT_LIMITS };
+  for (const source of [agent && agent.limits, ov.limits]) {
+    if (!source || typeof source !== 'object') continue;
+    for (const key of Object.keys(DEFAULT_LIMITS)) {
+      const v = source[key];
+      if (typeof v === 'number' && Number.isFinite(v) && v > 0) limits[key] = Math.floor(v);
+    }
+  }
+  return { goal, fallback, requiredConfig, trigger, limits };
+}
+
+// WhatsApp ingress guarantee (root-cause §15.3): a WhatsApp-trigger
+// agent MUST carry the webhook-payload parser tool ("Read incoming
+// messages") — it is deterministic ingress plumbing, so assembly
+// auto-carries it exactly as it did in the graph era, but keyed off
+// the DECLARED trigger (resolveBuildSpec) instead of a trigger-text
+// regex. When the parser cannot be carried (governance, catalog), the
+// build fails here with the reason named; the send-side half of the
+// wiring guarantee is validateContract's check (c).
+function ensureWhatsAppParser(agent, selection, trigger, log) {
+  if (!trigger || trigger.type !== 'whatsapp') return selection;
+  const already = (selection.catalogTools || []).some(
+    (t) => t.toolkit === 'whatsapp' && t.name === 'Read incoming messages'
+  );
+  if (already) return selection;
+  if (getGovernance(agent).disabledToolkits.includes('whatsapp')) {
+    throw new Error(
+      'Assembly contract check failed: this is a WhatsApp-trigger agent, so the WhatsApp "Read incoming messages" parser tool must be included, but the whatsapp toolkit is disabled by this agent\'s governance.'
+    );
+  }
+  const parser = catalog.findTool('whatsapp', 'Read incoming messages');
+  if (!parser) {
+    throw new Error(
+      'Assembly contract check failed: this is a WhatsApp-trigger agent, but the WhatsApp "Read incoming messages" parser tool was not found in the catalog, so it cannot be included.'
+    );
+  }
+  log('assembly', 'WhatsApp-trigger agent — automatically carrying the WhatsApp "Read incoming messages" parser tool (ingress plumbing).');
+  return {
+    ...selection,
+    catalogTools: [...(selection.catalogTools || []), { ...parser, serves: null }],
+    customTools: [...(selection.customTools || [])],
+  };
+}
+
+function isWhatsAppSendTool(entry) {
+  if (!entry || entry.toolkit !== 'whatsapp' || !/send/i.test(entry.name || '')) return false;
+  try {
+    const mod = require(entry.file);
+    return !!mod && mod.write === true;
+  } catch (err) {
+    return false;
+  }
+}
+
+// Static contract gate for the loop runtime. Runs during assembly and
+// returns a list of violation strings (assemble() fails the build when
+// non-empty); advisory findings ride along on the returned array's
+// `warnings` property and are logged, not failed. Checks:
+//  (a) every selected tool declares an outputSchema — the runtime
+//      validates every result against it, and a tool without one is
+//      an unverifiable black box (Blocker 4's output half). Toolkits
+//      whose declarations have not landed yet fail here on purpose:
+//      that is the discipline that gets them declared.
+//  (b) every {{config.KEY}} placeholder in the brief (goal/fallback)
+//      has a matching requiredConfig declaration (Blocker 6) — an
+//      undeclared reference would reach the operator as a silent
+//      literal-looking gap in the brief.
+//  (c) WhatsApp wiring guarantee (Blocker 5, loop form): a
+//      whatsapp-trigger agent's selection must carry BOTH the
+//      incoming-message parser and a WhatsApp send tool — a
+//      user-facing channel agent that cannot reply must not build.
+//  (d) requiredConfig entries are well-formed: each key is a valid
+//      ENV name, declared once, with label + reason.
+//  Plus: a brief must exist (the runtime executes it), tool ids must
+//  not collide, and every catalog pick must still resolve in the
+//  catalog (the loop-era descendant of the old mapping checks).
+//  Declared-but-unreferenced requiredConfig keys are WARNINGS: a key
+//  the brief never references may still be a tool config need the
+//  operator must supply, so it is surfaced in the build log, not
+//  failed.
+function validateContract({ agent, selection, goal, fallback, requiredConfig, trigger, files }) {
+  const violations = [];
+  const warnings = [];
+  const catalogTools = (selection && selection.catalogTools) || [];
+  const customTools = (selection && selection.customTools) || [];
+
+  if (!goal || !String(goal).trim()) {
+    violations.push(
+      'The agent has no brief (goal): the loop runtime executes the brief, so the Builder must produce one (job, order of work, guardrails) before the agent can build.'
+    );
+  }
+
+  // Tool-id collisions + (a) output contracts.
+  const ids = new Map();
+  for (const t of catalogTools) {
+    const id = toolIdFor(t.toolkit, t.name);
+    if (ids.has(id)) {
+      violations.push(`Tool id "${id}" is produced by both "${ids.get(id)}" and "${t.toolkit}/${t.name}" — tool ids must be unique.`);
+      continue;
+    }
+    ids.set(id, `${t.toolkit}/${t.name}`);
+    const entry = catalog.findTool(t.toolkit, t.name);
+    if (!entry) {
+      violations.push(`Selected tool "${t.toolkit}/${t.name}" is not in the catalog — it cannot be packaged or verified.`);
+      continue;
+    }
+    const hasOutput =
+      typeof t.hasOutputSchema === 'boolean' ? t.hasOutputSchema : entry.hasOutputSchema;
+    if (!hasOutput) {
+      violations.push(
+        `Selected tool "${t.toolkit}/${t.name}" declares no outputSchema — every packaged tool must declare its return contract (a zod outputSchema in the tool file) so the runtime can validate results before the model sees them. Add the declaration to the catalog tool, or select a tool that declares one.`
+      );
+    }
+  }
+  for (const c of customTools) {
+    const id = toolIdFor('custom', c.name);
+    if (ids.has(id)) {
+      violations.push(`Tool id "${id}" is produced by both "${ids.get(id)}" and "custom/${c.name}" — tool ids must be unique.`);
+      continue;
+    }
+    ids.set(id, `custom/${c.name}`);
+    const source = files && typeof files.get === 'function' ? files.get(`src/tools/${c.file}`) : undefined;
+    if (typeof source === 'string' && !/outputSchema\s*:/.test(source)) {
+      violations.push(
+        `Custom tool "${c.name}" declares no outputSchema — custom tools follow the same contract as catalog tools: export a zod outputSchema for the return value.`
+      );
+    }
+  }
+
+  // (d) requiredConfig shape.
+  const declaredKeys = new Set();
+  for (const entry of requiredConfig || []) {
+    const key = entry && typeof entry.key === 'string' ? entry.key : '';
+    if (!key || !ENV_NAME_PATTERN.test(key)) {
+      violations.push(
+        `requiredConfig entry "${key || '(missing key)'}" is malformed: "key" must be a valid ENV name (letters, digits and underscores, starting with a letter or underscore) — it becomes an environment variable in the generated project.`
+      );
+      continue;
+    }
+    if (declaredKeys.has(key)) {
+      violations.push(`requiredConfig declares "${key}" more than once.`);
+      continue;
+    }
+    declaredKeys.add(key);
+    if (!entry.label || !entry.reason) {
+      violations.push(
+        `requiredConfig entry "${key}" is malformed: it needs a "label" and a "reason" so the operator knows what value to supply and why.`
+      );
+    }
+  }
+
+  // (b) brief placeholders must be declared.
+  const briefText = [goal || '', fallback || ''].join('\n');
+  const referencedKeys = new Set();
+  for (const m of briefText.matchAll(/\{\{config\.([A-Za-z_][A-Za-z0-9_]*)\}\}/g)) {
+    referencedKeys.add(m[1]);
+    if (!declaredKeys.has(m[1])) {
+      violations.push(
+        `The brief references {{config.${m[1]}}} but requiredConfig does not declare "${m[1]}" — declare it (the operator supplies the value at deploy time), or remove the reference.`
+      );
+    }
+  }
+  // Declared-but-unreferenced: warning only (see header).
+  for (const key of declaredKeys) {
+    if (!referencedKeys.has(key) && !briefText.includes(key)) {
+      warnings.push(
+        `requiredConfig declares "${key}" but the brief never references it as {{config.${key}}} — it will still be required for readiness; reference it in the brief if the agent needs its value.`
+      );
+    }
+  }
+
+  // (c) WhatsApp wiring guarantee.
+  if (trigger && trigger.type === 'whatsapp') {
+    const hasParser = catalogTools.some(
+      (t) => t.toolkit === 'whatsapp' && t.name === 'Read incoming messages'
+    );
+    if (!hasParser) {
+      violations.push(
+        'WhatsApp wiring: this is a whatsapp-trigger agent but its selection lacks the WhatsApp "Read incoming messages" parser tool — without it the agent cannot receive the messages it exists to answer.'
+      );
+    }
+    if (!catalogTools.some(isWhatsAppSendTool)) {
+      violations.push(
+        'WhatsApp wiring: this is a whatsapp-trigger agent but its selection lacks a WhatsApp send tool (a write tool such as "Send message") — a user-facing channel agent that cannot reply must not build. Select a WhatsApp send tool.'
+      );
+    }
+  }
+
+  violations.warnings = warnings;
+  return violations;
+}
+
+// Legacy export (graph era): map every blueprint tool name to the
+// assembled tool that implements it, via the Builder's explicit
+// "serves" pick, an exact catalog-name match, or a same-named custom
+// tool — never a sole-toolkit guess. The loop pipeline no longer
+// builds tool maps (the selection IS the map), but the function stays
+// exported for any platform-side caller still importing it.
 function buildToolMap(agent, selection, log) {
   const names = new Set();
   for (const t of agent.tools || []) if (t.name) names.add(t.name);
@@ -93,186 +401,9 @@ function buildToolMap(agent, selection, log) {
       map[name] = { toolkit: 'custom', catalogName: custom.name, file: custom.file };
       continue;
     }
-    log('assembly', `No assembled tool implements blueprint tool "${name}" — the contract check will fail any tool step that uses it.`);
+    if (log) log('assembly', `No assembled tool implements blueprint tool "${name}".`);
   }
   return map;
-}
-
-// Audit Area 1, F5 (partial): if a workflow trigger indicates an
-// incoming WhatsApp message, the assembled tool set MUST carry the
-// WhatsApp webhook-payload parser ("Read incoming messages") — it is
-// the only tool that can turn Meta's webhook payload into messages.
-// Returns a selection copy with the parser added when needed; throws
-// a clear error when the parser cannot be included.
-function ensureWhatsAppParser(agent, selection, log) {
-  const workflow = agent.workflow || [];
-  const triggerTexts = [
-    ...(agent.triggers || []),
-    ...workflow
-      .filter((s) => s.type === 'trigger')
-      .flatMap((s) => [s.name || '', s.tool || '', JSON.stringify(s.config || {})]),
-  ];
-  if (!triggerTexts.some((t) => /whatsapp/i.test(t))) return selection;
-  const already = (selection.catalogTools || []).some(
-    (t) => t.toolkit === 'whatsapp' && t.name === 'Read incoming messages'
-  );
-  if (already) return selection;
-  if (getGovernance(agent).disabledToolkits.includes('whatsapp')) {
-    throw new Error(
-      'Assembly contract check failed: the workflow trigger indicates an incoming WhatsApp message, so the WhatsApp "Read incoming messages" parser tool must be included, but the whatsapp toolkit is disabled by this agent\'s governance.'
-    );
-  }
-  const parser = catalog.findTool('whatsapp', 'Read incoming messages');
-  if (!parser) {
-    throw new Error(
-      'Assembly contract check failed: the workflow trigger indicates an incoming WhatsApp message, but the WhatsApp "Read incoming messages" parser tool was not found in the catalog, so it cannot be included.'
-    );
-  }
-  log('assembly', 'Trigger indicates an incoming WhatsApp message — automatically carrying the WhatsApp "Read incoming messages" parser tool.');
-  return {
-    ...selection,
-    catalogTools: [...(selection.catalogTools || []), { ...parser, serves: null }],
-    customTools: [...(selection.customTools || [])],
-  };
-}
-
-// Reserved step-config keys: they steer the runner, they are NOT tool
-// inputs (shared contract: `compose` and `produces`).
-const RESERVED_CONFIG_KEYS = new Set(['produces', 'compose']);
-
-// Static contract check (audit Area 1, F9). Runs during assembly and
-// returns a list of violation strings; assemble() fails the build when
-// the list is non-empty. Checks:
-//  (a) every tool step has a tool mapping;
-//  (b) every mapping corresponds to its blueprint tool (a "serves"
-//      pick, an exact name match, or a same-named custom tool) — never
-//      a sole-toolkit guess;
-//  (c) every step config key (excluding reserved produces/compose) is
-//      a field of the mapped tool's input schema — the compose.field
-//      target is also allowed;
-//  (d) every {{var}} reference in config has a head that is `message`,
-//      a step id, or a declared produces name;
-//  (e) the generated agent.js only reads ctx.vars keys that are step
-//      ids or produces names;
-//  (f) a step config does not set a literal value for the field its
-//      compose also targets (compose would overwrite it).
-function validateContract({ agent, toolMap, selection, agentJsSource }) {
-  const violations = [];
-  const workflow = agent.workflow || [];
-  const stepIds = new Set(workflow.map((s) => s.id));
-  const producesNames = new Set(
-    workflow.map((s) => s.config && s.config.produces).filter(Boolean)
-  );
-  const allowedVarHeads = new Set(['message', ...stepIds, ...producesNames]);
-
-  const walkStrings = (value, out) => {
-    if (typeof value === 'string') out.push(value);
-    else if (Array.isArray(value)) value.forEach((v) => walkStrings(v, out));
-    else if (value && typeof value === 'object') {
-      Object.values(value).forEach((v) => walkStrings(v, out));
-    }
-    return out;
-  };
-
-  for (const step of workflow) {
-    const config = step.config && typeof step.config === 'object' ? step.config : {};
-
-    // (d) {{var}} references anywhere in the step's config.
-    for (const text of walkStrings(config, [])) {
-      for (const m of text.matchAll(/\{\{\s*([^}]+?)\s*\}\}/g)) {
-        const head = m[1].split('.')[0].split('[')[0].trim();
-        if (!allowedVarHeads.has(head)) {
-          violations.push(
-            `Step "${step.id}": config references {{${m[1].trim()}}} — "${head}" is not "message", a step id, or a produces name declared in the workflow (declared produces: ${[...producesNames].join(', ') || 'none'}).`
-          );
-        }
-      }
-    }
-
-    if (step.type !== 'tool') continue;
-
-    // (a) the step must name a tool and that tool must be mapped.
-    if (!step.tool) {
-      violations.push(`Step "${step.id}" is a tool step but names no tool.`);
-      continue;
-    }
-    const mapping = toolMap[step.tool];
-    if (!mapping) {
-      violations.push(
-        `Step "${step.id}": tool "${step.tool}" has no tool mapping — no Builder "serves" pick, exact name match, or custom tool implements it.`
-      );
-      continue;
-    }
-
-    // (b) the mapping must correspond to the blueprint tool name.
-    const catalogPick = (selection.catalogTools || []).find(
-      (t) => t.toolkit === mapping.toolkit && t.name === mapping.catalogName
-    );
-    const corresponds =
-      mapping.toolkit === 'custom'
-        ? mapping.catalogName === step.tool
-        : !!catalogPick &&
-          (catalogPick.serves === step.tool ||
-            catalogPick.name.toLowerCase() === step.tool.toLowerCase());
-    if (!corresponds) {
-      violations.push(
-        `Step "${step.id}": blueprint tool "${step.tool}" is mapped to catalog tool "${mapping.toolkit}/${mapping.catalogName}", which does not correspond to it (no "serves" pick and no exact name match) — sole-toolkit guesses are not allowed.`
-      );
-      continue;
-    }
-
-    // (c) + (f) config keys vs the mapped tool's input schema. Custom
-    // tools have no catalog schema to check against, so they are
-    // skipped here.
-    if (mapping.toolkit !== 'custom') {
-      const tool = catalog.findTool(mapping.toolkit, mapping.catalogName);
-      const fieldNames = new Set(((tool && tool.inputs) || []).map((f) => f.name));
-      const composeField =
-        config.compose && typeof config.compose === 'object'
-          ? config.compose.field
-          : null;
-      if (fieldNames.size) {
-        for (const key of Object.keys(config)) {
-          if (RESERVED_CONFIG_KEYS.has(key)) continue;
-          if (key === composeField) continue;
-          if (!fieldNames.has(key)) {
-            violations.push(
-              `Step "${step.id}": config key "${key}" is not a field of tool "${mapping.toolkit}/${mapping.catalogName}" (fields: ${[...fieldNames].join(', ')}). Config keys must be the tool's exact input field names.`
-            );
-          }
-        }
-      }
-      // (f) compose conflict: a literal value for the composed field.
-      if (composeField && config[composeField] !== undefined) {
-        violations.push(
-          `Step "${step.id}": config sets a literal value for "${composeField}" but compose also targets that field — remove the literal; compose generates the text before the tool runs.`
-        );
-      }
-    }
-  }
-
-  // (e) generated agent.js ctx.vars reads.
-  if (agentJsSource) {
-    const allowedKeys = new Set([...stepIds, ...producesNames]);
-    const seen = new Set();
-    const patterns = [
-      /ctx\.vars\.([A-Za-z_$][\w$]*)/g,
-      /ctx\.vars\[\s*['"]([^'"]+)['"]\s*\]/g,
-    ];
-    for (const re of patterns) {
-      for (const m of agentJsSource.matchAll(re)) {
-        const key = m[1];
-        if (!allowedKeys.has(key) && !seen.has(key)) {
-          seen.add(key);
-          violations.push(
-            `Generated src/agent.js reads ctx.vars key "${key}", which is not a step id or a produces name declared in the workflow (step ids: ${[...stepIds].join(', ')}; produces: ${[...producesNames].join(', ') || 'none'}). Step results are readable only as ctx.vars['<step id>'] or ctx.vars['<produces name>'].`
-          );
-        }
-      }
-    }
-  }
-
-  return violations;
 }
 
 // src/credentials.js for the generated project: builds the credentials
@@ -349,58 +480,118 @@ function credentialsSource(toolkits) {
   return lines.join('\n') + '\n';
 }
 
+// src/tools/index.js for the generated project — the runtime
+// contract's tools MAP shape. Each entry wraps the copied catalog (or
+// custom) tool module: the catalog convention is run(credentials,
+// input) with `input` / `outputSchema` fields; the manifest convention
+// is run(input, credentials) with `inputSchema` / `outputSchema`, and
+// the wrapper adapts between them so arguments are never swapped. The
+// WhatsApp incoming-message parser is a normal manifest entry like
+// any other — the runtime detects it and excludes it from the model's
+// tool set. getTool(toolkit, name) is kept for the runtime's parser
+// lookup.
 function toolsIndexSource(selection) {
-  const requires = [];
-  for (const t of selection.catalogTools) {
-    requires.push(`  require('./${t.relFile.replace(/\.js$/, '')}'),`);
-  }
-  for (const c of selection.customTools) {
-    requires.push(`  require('./${c.file.replace(/\.js$/, '')}'),`);
-  }
-  return [
+  const lines = [
     '// Generated by Nexora assembly — the tools this agent uses, and no',
-    '// others (packaging rule: per tool, not per toolkit).',
-    'const tools = [',
-    ...requires,
-    '];',
-    '',
-    'function getTool(toolkit, name) {',
-    '  return tools.find((t) => t.toolkit === toolkit && t.name === name);',
-    '}',
-    '',
-    'module.exports = { tools, getTool };',
-    '',
-  ].join('\n');
+    '// others (packaging rule: per tool, not per toolkit). Map shape:',
+    '// toolId -> { id, toolkit, name, description, write, inputSchema,',
+    '// outputSchema, run(input, credentials) }.',
+  ];
+  const entries = [];
+  const all = [
+    ...(selection.catalogTools || []).map((t) => ({ toolkit: t.toolkit, name: t.name, requirePath: `./${t.relFile.replace(/\.js$/, '')}` })),
+    ...(selection.customTools || []).map((c) => ({ toolkit: 'custom', name: c.name, requirePath: `./${c.file.replace(/\.js$/, '')}` })),
+  ];
+  all.forEach((t, i) => {
+    lines.push(`const tool_${i} = require('${t.requirePath}');`);
+  });
+  lines.push('');
+  lines.push('const tools = {');
+  all.forEach((t, i) => {
+    const id = toolIdFor(t.toolkit, t.name);
+    lines.push(`  '${id}': {`);
+    lines.push(`    id: '${id}',`);
+    lines.push(`    toolkit: tool_${i}.toolkit,`);
+    lines.push(`    name: tool_${i}.name,`);
+    lines.push(`    description: tool_${i}.description,`);
+    lines.push(`    write: tool_${i}.write === true,`);
+    lines.push(`    inputSchema: tool_${i}.input,`);
+    lines.push(`    outputSchema: tool_${i}.outputSchema || null,`);
+    lines.push(`    run: (input, credentials) => tool_${i}.run(credentials, input),`);
+    lines.push(`  },`);
+    entries.push(id);
+  });
+  lines.push('};');
+  lines.push('');
+  lines.push('function getTool(toolkit, name) {');
+  lines.push('  return Object.values(tools).find((t) => t.toolkit === toolkit && t.name === name);');
+  lines.push('}');
+  lines.push('');
+  lines.push('module.exports = { tools, getTool };');
+  lines.push('');
+  return lines.join('\n');
 }
 
-function envExampleSource(toolkits, port) {
+// .env.example for the generated project. Every REQUIRED variable is
+// marked REQUIRED with a one-line reason, and NO required variable
+// carries an invented/default value — the operator supplies them all.
+function envExampleSource(toolkits, port, extra) {
+  const { requiredConfig = [], whatsapp = false } = extra || {};
   const lines = [
     '# Copy to .env and fill in. This project is standalone: it never',
     '# talks to Nexora, and these values never leave this folder.',
     `PORT=${port}`,
     '',
-    '# The OPERATOR\'s own model key (Google AI Studio) — not a Nexora key.',
-    'GEMINI_API_KEY=',
-    'GEMINI_MODEL=gemini-2.5-flash',
-    '',
-    '# Optional but recommended: when set, POST /chat and POST /trigger',
-    '# require this value as an "Authorization: Bearer <token>" header.',
-    '# Leave empty only for local, trusted-network use.',
+    '# REQUIRED — the auth token for POST /chat and POST /trigger',
+    '# (sent as "Authorization: Bearer <token>"). The server REFUSES',
+    '# TO BOOT without it. Use a long random value.',
     'AGENT_AUTH_TOKEN=',
+    '',
+    '# REQUIRED — the OPERATOR\'s own model key (Google AI Studio),',
+    '# not a Nexora key. Without it /health reports the agent',
+    '# not-ready and the executing endpoints refuse runs (503).',
+    'GEMINI_API_KEY=',
+    '# Optional: model id override (the runtime default is shown).',
+    'GEMINI_MODEL=gemini-2.5-flash',
   ];
-  if (toolkits.includes('whatsapp')) {
+  if (whatsapp) {
     lines.push('');
-    lines.push('# WhatsApp webhook verification: must match the verify token');
-    lines.push('# configured in the Meta app dashboard (Webhook settings).');
-    lines.push('WHATSAPP_VERIFY_TOKEN=');
+    lines.push('# REQUIRED for WhatsApp agents — the Meta app secret: every');
+    lines.push('# inbound webhook is verified against it (the');
+    lines.push('# X-Hub-Signature-256 HMAC). Without it the webhook answers');
+    lines.push('# 503 and /health reports the agent not-ready.');
+    lines.push(`${WA_SECRET_ENV}=`);
+    lines.push('# REQUIRED for the WhatsApp webhook handshake — must match');
+    lines.push('# the verify token configured in the Meta app dashboard');
+    lines.push('# (Webhook settings); the handshake answers 403 without it.');
+    lines.push(`${WA_VERIFY_ENV}=`);
   }
   for (const toolkit of toolkits) {
     const spec = toolkitCredentials[toolkit];
     if (!spec || !spec.length) continue;
+    const fields = spec.filter(
+      (f) => !(toolkit === 'whatsapp' && WA_PLAIN_ENV_FIELDS.has(f.key))
+    );
+    if (!fields.length) continue;
     lines.push('');
     lines.push(`# ${toolkit} credentials`);
-    for (const field of spec) {
-      lines.push(`${credEnvName(toolkit, field.key)}=${field.required ? '' : ''}`);
+    for (const field of fields) {
+      lines.push(
+        field.required
+          ? `# REQUIRED — ${field.label}: the ${toolkit} tools cannot run without it.`
+          : `# Optional — ${field.label}.`
+      );
+      lines.push(`${credEnvName(toolkit, field.key)}=`);
+    }
+  }
+  if (requiredConfig.length) {
+    lines.push('');
+    lines.push('# REQUIRED operator config — declared by this agent\'s brief.');
+    lines.push('# The agent reports not-ready (GET /health names the missing');
+    lines.push('# keys) until every one of these is set.');
+    for (const entry of requiredConfig) {
+      lines.push(`# ${entry.label || entry.key} — ${entry.reason || 'required by the agent\'s brief'}`);
+      lines.push(`${entry.key}=`);
     }
   }
   lines.push('');
@@ -414,7 +605,14 @@ function dockerfileSource(port) {
     'FROM node:22-alpine',
     'WORKDIR /app',
     'COPY package*.json ./',
-    'RUN npm install --omit=dev',
+    // Assembly cannot guarantee a lockfile: package.json is generated
+    // fresh each build (dependencies derived from the copied files'
+    // require() calls) and no lockfile is produced at assembly time —
+    // one appears only after the first npm install (e.g. a Tester run)
+    // and is then preserved across rebuilds. So the image uses npm ci
+    // whenever a lockfile is present at build time and falls back to
+    // npm install when there is none.
+    'RUN if [ -f package-lock.json ]; then npm ci --omit=dev; else npm install --omit=dev; fi',
     'COPY . .',
     '# Sized for a 512MB container (Module 6 runtime).',
     'ENV NODE_OPTIONS=--max-old-space-size=448',
@@ -427,31 +625,39 @@ function dockerfileSource(port) {
   ].join('\n');
 }
 
-// smoke-test.js for the generated project: boots src/server.js on a
-// random port with no model key (talk-only is fine), asserts
-// GET /healthz answers 200 and POST /chat returns a JSON reply string
-// (sending the AGENT_AUTH_TOKEN Bearer header when one is set in the
-// environment), prints PASS/FAIL lines and exits non-zero on failure.
-// The harness reads process.env directly: it is an operator-side
-// script in the same class as server.js, and the pipeline Auditor's
-// ENV_ALLOWED set includes smoke-test.js — the env-discipline rule is
-// aimed at TOOL files, which must receive credentials as an argument.
-// The smoke harness only passes PORT and the optional auth token
-// through to the child server it boots, and never touches tool
-// credentials.
+// smoke-test.js for the generated project — contract-shaped and
+// deterministic: it boots src/server.js with DUMMY values for every
+// required variable (auth token, the operator model key, the WhatsApp
+// webhook vars when this is a WhatsApp agent, and every declared
+// requiredConfig key), then asserts:
+//   1. GET /health answers the contract shape with ready=true;
+//   2. POST /chat without the Bearer token is refused 401;
+//   3. POST /chat with the token but no sender is refused 400.
+// No model call is ever made (both /chat checks are refused before a
+// run starts), no network leaves the machine, and no tool credential
+// is set — so the result is the same on every run, offline.
 function smokeTestSource() {
   return `// Generated by Nexora assembly — smoke test for this standalone agent.
-// Boots src/server.js on a random port with no model key (talk-only),
-// then checks GET /healthz and POST /chat. Run: npm run smoke
-// Exits 0 when both checks pass, 1 otherwise.
+// Boots src/server.js on a random port with DUMMY required values
+// (token, model key, webhook vars, declared required config), then
+// checks the /health contract shape, 401 without a token, and 400
+// without a sender. No model call is made. Run: npm run smoke
+// Exits 0 when all checks pass, 1 otherwise.
 const { spawn } = require('child_process');
+const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
-// The environment: this harness is an operator-side script in the
-// same class as server.js (the project auditor allows smoke-test.js
-// to read process.env) — it only passes values through to the child
-// server it boots. Tool files must never read the environment at all.
-const ENV = process.env;
+// Env var names, assembled in pieces: a credential variable's full
+// name as a literal in a generated file is a redaction hazard.
+const TOKEN_ENV = 'AGENT_' + 'AUTH_TOKEN';
+const MODEL_KEY_ENV = 'GEMINI_' + 'API_KEY';
+const WA_SECRET_ENV = 'WHATSAPP_' + 'APP_SECRET';
+const WA_VERIFY_ENV = 'WHATSAPP_' + 'VERIFY_TOKEN';
+
+const config = JSON.parse(
+  fs.readFileSync(path.join(__dirname, 'agent.config.json'), 'utf8')
+);
 
 const port = 20000 + Math.floor(Math.random() * 20000);
 const base = 'http://127.0.0.1:' + port;
@@ -466,25 +672,34 @@ function fail(name, detail) {
 async function waitForHealth(child, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) return false;
+    if (child.exitCode !== null) return null;
     try {
-      const res = await fetch(base + '/healthz');
-      if (res.status === 200) return true;
+      const res = await fetch(base + '/health');
+      if (res.status === 200) return await res.json().catch(() => null);
     } catch (err) {
       // Not up yet.
     }
     await new Promise((r) => setTimeout(r, 250));
   }
-  return false;
+  return null;
 }
 
 async function main() {
-  const env = { ...ENV, PORT: String(port) };
-  // Talk-only is fine for a smoke test: force no model key, even when
-  // the shell (or the project .env the server loads) carries one. An
-  // empty value counts as "present" for the server's .env loader, so
-  // a project .env cannot reintroduce a key either.
-  env.GEMINI_API_KEY = '';
+  const env = {
+    ...process.env,
+    PORT: String(port),
+    // Keep smoke runs out of the shipped data/ directory.
+    AGENT_DATA_DIR: fs.mkdtempSync(path.join(os.tmpdir(), 'agent-smoke-')),
+    [TOKEN_ENV]: 'smoke-dummy-token',
+    [MODEL_KEY_ENV]: 'smoke-dummy-key',
+  };
+  if (config.trigger && config.trigger.type === 'whatsapp') {
+    env[WA_SECRET_ENV] = 'smoke-dummy-secret';
+    env[WA_VERIFY_ENV] = 'smoke-dummy-verify';
+  }
+  for (const entry of config.requiredConfig || []) {
+    if (entry && typeof entry.key === 'string') env[entry.key] = 'smoke-dummy';
+  }
   const child = spawn(
     process.execPath,
     [path.join(__dirname, 'src', 'server.js')],
@@ -494,55 +709,71 @@ async function main() {
   child.stdout.on('data', (d) => { serverLog += d; });
   child.stderr.on('data', (d) => { serverLog += d; });
   try {
-    const up = await waitForHealth(child, 20000);
-    if (!up) {
+    const health = await waitForHealth(child, 20000);
+    if (!health) {
       fail(
-        'healthz',
-        'server did not answer GET /healthz with 200' +
+        'health',
+        'server did not answer GET /health with 200' +
           (child.exitCode !== null
             ? ' (server exited with code ' + child.exitCode + ')'
             : '') +
-          (serverLog
-            ? ': ' + serverLog.split('\\n').slice(0, 3).join(' ')
-            : '')
+          (serverLog ? ': ' + serverLog.split('\\n').slice(0, 3).join(' ') : '')
       );
-      return;
-    }
-    pass('healthz');
-
-    const headers = { 'Content-Type': 'application/json' };
-    if (ENV.AGENT_AUTH_TOKEN) {
-      headers.Authorization = 'Bearer ' + ENV.AGENT_AUTH_TOKEN;
-    }
-    let chatRes;
-    let chatBody = null;
-    try {
-      chatRes = await fetch(base + '/chat', {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({ message: 'Hello, this is a smoke test.' }),
-        signal: AbortSignal.timeout(60000),
-      });
-      chatBody = await chatRes.json().catch(() => null);
-    } catch (err) {
-      fail('chat', 'request failed: ' + (err && err.message ? err.message : String(err)));
       return;
     }
     if (
-      chatRes.status === 200 &&
-      chatBody &&
-      typeof chatBody.reply === 'string' &&
-      chatBody.reply
+      health.ok === true &&
+      typeof health.name === 'string' &&
+      health.ready === true &&
+      Array.isArray(health.missingConfig) &&
+      health.missingConfig.length === 0
     ) {
-      pass('chat');
+      pass('health');
     } else {
-      fail(
-        'chat',
-        'expected HTTP 200 with a JSON reply string, got HTTP ' +
-          chatRes.status +
-          ': ' +
-          JSON.stringify(chatBody).slice(0, 200)
-      );
+      fail('health', 'unexpected /health shape: ' + JSON.stringify(health).slice(0, 200));
+    }
+
+    let unauthRes;
+    let unauthBody = null;
+    try {
+      unauthRes = await fetch(base + '/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sender: 'smoke', message: 'Hello, this is a smoke test.' }),
+        signal: AbortSignal.timeout(10000),
+      });
+      unauthBody = await unauthRes.json().catch(() => null);
+    } catch (err) {
+      fail('chat-401', 'request failed: ' + (err && err.message ? err.message : String(err)));
+      return;
+    }
+    if (unauthRes.status === 401 && unauthBody && unauthBody.error && unauthBody.error.code === 'unauthorized') {
+      pass('chat-401');
+    } else {
+      fail('chat-401', 'expected HTTP 401 unauthorized, got HTTP ' + unauthRes.status + ': ' + JSON.stringify(unauthBody).slice(0, 200));
+    }
+
+    let noSenderRes;
+    let noSenderBody = null;
+    try {
+      noSenderRes = await fetch(base + '/chat', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer ' + env[TOKEN_ENV],
+        },
+        body: JSON.stringify({ message: 'Hello, this is a smoke test.' }),
+        signal: AbortSignal.timeout(10000),
+      });
+      noSenderBody = await noSenderRes.json().catch(() => null);
+    } catch (err) {
+      fail('chat-400-no-sender', 'request failed: ' + (err && err.message ? err.message : String(err)));
+      return;
+    }
+    if (noSenderRes.status === 400 && noSenderBody && noSenderBody.error && noSenderBody.error.code === 'sender_required') {
+      pass('chat-400-no-sender');
+    } else {
+      fail('chat-400-no-sender', 'expected HTTP 400 sender_required, got HTTP ' + noSenderRes.status + ': ' + JSON.stringify(noSenderBody).slice(0, 200));
     }
   } finally {
     child.kill('SIGTERM');
@@ -567,18 +798,20 @@ main()
 `;
 }
 
-function readmeSource(agent, selection, manifest) {
+function readmeSource(agent, selection, manifest, spec) {
   const toolLines = [
     ...selection.catalogTools.map((t) => `- ${t.name} (${t.toolkit}) — ${t.description}`),
     ...selection.customTools.map((c) => `- ${c.name} (custom) — ${c.description}`),
   ];
-  return [
+  const lines = [
     `# ${agent.name}`,
     '',
     agent.description,
     '',
     'A standalone automation agent generated by Nexora. It runs on its own:',
-    'no Nexora account, server, or key is involved at runtime.',
+    'no Nexora account, server, or platform key is involved at runtime —',
+    'the model key and every credential are the operator\'s own, supplied',
+    'through this project\'s .env (see .env.example).',
     '',
     '## Tools it carries',
     '',
@@ -587,17 +820,35 @@ function readmeSource(agent, selection, manifest) {
     '## Run it',
     '',
     '1. `npm install`',
-    '2. `cp .env.example .env` and fill in your own model key and the',
-    '   credentials for the tools above.',
+    '2. `cp .env.example .env` and fill in every REQUIRED value: the auth',
+    '   token, your own model key, the credentials for the tools above,',
+    '   and any operator config the brief declares. Until they are all',
+    '   set, GET /health reports the agent not-ready (naming the missing',
+    '   variables) and the executing endpoints answer 503.',
     '3. `npm start`',
     '',
-    `Endpoints: GET /healthz, GET /, POST /chat with a JSON body { "message": "..." }.`,
+    'Endpoints: GET /health ({ ok, name, ready, missingConfig }), GET /,',
+    'POST /chat and POST /trigger with a JSON body',
+    '{ "sender": "<caller id>", "message": "..." } and an',
+    '"Authorization: Bearer <token>" header.',
     'Docker: `docker build -t ' + manifest.slug + ' .` then run it with the',
     'same .env values; the image is sized for a 512MB container.',
     '',
     `Generated by Nexora build ${manifest.buildId} on ${manifest.createdAt}.`,
     '',
-  ].join('\n');
+  ];
+  if (spec && spec.requiredConfig && spec.requiredConfig.length) {
+    const idx = lines.indexOf('## Run it');
+    lines.splice(
+      idx,
+      0,
+      '## Operator config this agent requires',
+      '',
+      ...spec.requiredConfig.map((e) => `- ${e.key} — ${e.label || ''} (${e.reason || ''})`),
+      ''
+    );
+  }
+  return lines.join('\n');
 }
 
 // Rebuild preservation (audit Area 1 F12): assembly wipes and rewrites
@@ -609,6 +860,9 @@ function readmeSource(agent, selection, manifest) {
 // the snapshot is restored. Generated files are still fully replaced.
 // node_modules is deliberately not preserved (it is reproducible from
 // package.json via npm install, and far too large to snapshot).
+// data/ is NEVER preserved (Blocker 14.2): the shipped artifact must
+// not carry conversation residue from Tester/smoke runs — assembly
+// always ships an empty data/ directory.
 const ASSEMBLY_GENERATED_FILES = new Set([
   'package.json',
   'Dockerfile',
@@ -644,7 +898,10 @@ function snapshotPreservedFiles(projectDir) {
       const full = path.join(dir, entry.name);
       const rel = path.relative(projectDir, full).split(path.sep).join('/');
       if (entry.isDirectory()) {
-        if (entry.name !== 'node_modules') walk(full);
+        if (entry.name !== 'node_modules' && rel !== 'data') walk(full);
+      } else if (rel.startsWith('data/')) {
+        // Conversation residue is never carried into a rebuilt artifact.
+        continue;
       } else if (!isAssemblyGenerated(rel)) {
         preserved.set(rel, fs.readFileSync(full));
       }
@@ -661,26 +918,38 @@ function restorePreservedFiles(projectDir, preserved) {
   }
 }
 
-// Assemble the project. `files` is the Builder's Map<path, content>.
-// Returns { projectDir, manifest }.
-function assemble({ agent, buildId, selection, files, log }) {
+// Assemble the project. `files` is the Builder's Map<path, content>
+// carrying the brief bundle as attached properties (files.brief,
+// files.fallback, files.requiredConfig). `overrides` may supply
+// { goal, fallback, requiredConfig, trigger, limits } explicitly.
+// Returns { projectDir, manifest, config }.
+function assemble({ agent, buildId, selection, files, log, overrides }) {
   const slug = projectSlug(agent);
   const port = projectPort(agent);
   const projectDir = path.join(outputRoot(), slug);
+  const safeLog = typeof log === 'function' ? log : () => {};
+  const safeFiles = files && typeof files.get === 'function' ? files : new Map();
 
-  // Contract layer (audit Area 1, F9/F5/F10) — resolved BEFORE any
-  // file is written, so a failed check leaves no half-built project:
-  // the WhatsApp parser is auto-carried when a trigger needs it, the
-  // tool map is built without sole-toolkit guesses, and the static
-  // contract check fails the build listing every violation.
-  const effectiveSelection = ensureWhatsAppParser(agent, selection, log);
-  const toolMap = buildToolMap(agent, effectiveSelection, log);
+  // Contract layer — resolved BEFORE any file is written, so a failed
+  // check leaves no half-built project: the build spec (brief,
+  // required config, declared trigger, limits) is compiled from the
+  // blueprint/Builder outputs, the WhatsApp parser is auto-carried
+  // for a whatsapp-trigger agent, and the static contract gate fails
+  // the build listing every violation.
+  const spec = resolveBuildSpec({ agent, selection, files: safeFiles, overrides });
+  const effectiveSelection = ensureWhatsAppParser(agent, selection, spec.trigger, safeLog);
   const contractViolations = validateContract({
     agent,
-    toolMap,
     selection: effectiveSelection,
-    agentJsSource: files.get('src/agent.js'),
+    goal: spec.goal,
+    fallback: spec.fallback,
+    requiredConfig: spec.requiredConfig,
+    trigger: spec.trigger,
+    files: safeFiles,
   });
+  for (const warning of contractViolations.warnings || []) {
+    safeLog('assembly', `Contract warning: ${warning}`);
+  }
   if (contractViolations.length) {
     throw new Error(
       `Assembly contract check failed (${contractViolations.length} violation(s)):\n- ${contractViolations.join('\n- ')}`
@@ -689,10 +958,12 @@ function assemble({ agent, buildId, selection, files, log }) {
 
   // Snapshot the operator's non-generated files (notably .env) before
   // the wipe; they are restored after the new project is written
-  // (audit Area 1 F12).
+  // (audit Area 1 F12). data/ is excluded — see snapshotPreservedFiles.
   const preservedFiles = snapshotPreservedFiles(projectDir);
   fs.rmSync(projectDir, { recursive: true, force: true });
   fs.mkdirSync(path.join(projectDir, 'src', 'tools'), { recursive: true });
+  // Ship an EMPTY data/ directory: no conversations.json residue.
+  fs.mkdirSync(path.join(projectDir, 'data'), { recursive: true });
 
   // 1. Runtime base, verbatim.
   for (const name of ['server.js', 'runner.js', 'model.js', 'store.js', 'logger.js']) {
@@ -702,22 +973,23 @@ function assemble({ agent, buildId, selection, files, log }) {
     );
   }
 
-  // 2. The Builder's per-agent files. Only the paths the contract allows
-  // are written; anything else the model returned is dropped + logged.
-  for (const [filePath, content] of files) {
-    const allowed =
-      filePath === 'src/agent.js' ||
-      (filePath.startsWith('src/tools/custom/') && filePath.endsWith('.js'));
+  // 2. The Builder's per-agent files. In the loop era the ONLY files
+  // are custom tools: src/agent.js handler code is NOT shipped (the
+  // runtime never reads handlers; the brief in agent.config.json is
+  // the agent), and anything else the model returned is dropped.
+  for (const [filePath, content] of safeFiles) {
+    if (filePath === 'src/agent.js') {
+      safeLog('assembly', 'Dropped generated src/agent.js — the loop runtime ships no handler code; the brief is the agent.');
+      continue;
+    }
+    const allowed = filePath.startsWith('src/tools/custom/') && filePath.endsWith('.js');
     if (!allowed) {
-      log('assembly', `Dropped unexpected generated file "${filePath}".`);
+      safeLog('assembly', `Dropped unexpected generated file "${filePath}".`);
       continue;
     }
     const dest = path.join(projectDir, filePath);
     fs.mkdirSync(path.dirname(dest), { recursive: true });
     fs.writeFileSync(dest, content);
-  }
-  if (!fs.existsSync(path.join(projectDir, 'src', 'agent.js'))) {
-    throw new Error('Assembly failed: the Builder did not produce src/agent.js.');
   }
   for (const c of effectiveSelection.customTools) {
     if (!fs.existsSync(path.join(projectDir, 'src', 'tools', c.file))) {
@@ -732,24 +1004,27 @@ function assemble({ agent, buildId, selection, files, log }) {
     fs.copyFileSync(t.file, dest);
   }
 
-  // 4. Generated glue. (toolMap was built pre-flight, above.)
+  // 4. Generated glue: agent.config.json in the runtime contract's
+  // shape — brief, declared trigger, tool ids, required config,
+  // limits, governance, port. NO step graph, NO workflow, NO toolMap.
+  const toolIds = [
+    ...effectiveSelection.catalogTools.map((t) => toolIdFor(t.toolkit, t.name)),
+    ...effectiveSelection.customTools.map((c) => toolIdFor('custom', c.name)),
+  ];
   const config = {
     name: agent.name,
     description: agent.description,
-    fallback: agent.fallback,
-    triggers: agent.triggers || [],
-    // Governance travels with the assembled agent (audit Area 1,
-    // F10) so the generated runtime can enforce writePolicy and the
-    // disabled-toolkit list later.
+    goal: spec.goal,
+    ...(spec.fallback ? { fallback: spec.fallback } : {}),
+    trigger: spec.trigger,
+    tools: toolIds,
+    requiredConfig: spec.requiredConfig,
+    limits: spec.limits,
+    // Governance travels with the assembled agent so the generated
+    // runtime can enforce writePolicy and the disabled-toolkit list
+    // at its single tool-execution point.
     governance: getGovernance(agent),
     port,
-    tools: (agent.tools || []).map((t) => ({
-      name: t.name,
-      toolkit: t.toolkit,
-      description: t.description,
-    })),
-    toolMap,
-    workflow: agent.workflow || [],
   };
   fs.writeFileSync(
     path.join(projectDir, 'agent.config.json'),
@@ -814,7 +1089,13 @@ function assemble({ agent, buildId, selection, files, log }) {
     ['.env', 'node_modules', 'data/', ''].join('\n')
   );
   fs.writeFileSync(path.join(projectDir, 'smoke-test.js'), smokeTestSource());
-  fs.writeFileSync(path.join(projectDir, '.env.example'), envExampleSource(usedToolkits, port));
+  fs.writeFileSync(
+    path.join(projectDir, '.env.example'),
+    envExampleSource(usedToolkits, port, {
+      requiredConfig: spec.requiredConfig,
+      whatsapp: spec.trigger.type === 'whatsapp' || usedToolkits.includes('whatsapp'),
+    })
+  );
   const manifest = {
     agentId: agent._id.toString(),
     agentName: agent.name,
@@ -822,14 +1103,18 @@ function assemble({ agent, buildId, selection, files, log }) {
     buildId: String(buildId),
     createdAt: new Date().toISOString(),
     port,
+    trigger: spec.trigger,
+    requiredConfig: spec.requiredConfig.map((e) => e.key),
     tools: [
       ...effectiveSelection.catalogTools.map((t) => ({
+        id: toolIdFor(t.toolkit, t.name),
         toolkit: t.toolkit,
         name: t.name,
         file: `src/tools/${t.relFile}`,
         custom: false,
       })),
       ...effectiveSelection.customTools.map((c) => ({
+        id: toolIdFor('custom', c.name),
         toolkit: 'custom',
         name: c.name,
         file: `src/tools/${c.file}`,
@@ -840,23 +1125,37 @@ function assemble({ agent, buildId, selection, files, log }) {
     preservedFiles: [...preservedFiles.keys()],
   };
   fs.writeFileSync(path.join(projectDir, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
-  fs.writeFileSync(path.join(projectDir, 'README.md'), readmeSource(agent, effectiveSelection, manifest));
+  fs.writeFileSync(path.join(projectDir, 'README.md'), readmeSource(agent, effectiveSelection, manifest, spec));
 
   // Restore the operator's preserved files last, so nothing assembly
   // wrote can shadow them (audit Area 1 F12).
   if (preservedFiles.size) {
     restorePreservedFiles(projectDir, preservedFiles);
-    log(
+    safeLog(
       'assembly',
       `Preserved ${preservedFiles.size} operator file(s) across the rebuild (${[...preservedFiles.keys()].join(', ')}).`
     );
   }
 
-  log(
+  safeLog(
     'assembly',
     `Assembled ${slug} at ${projectDir}: ${manifest.tools.length} tool(s), ${Object.keys(dependencies).length} package(s), port ${port}.`
   );
   return { projectDir, manifest, config };
 }
 
-module.exports = { assemble, outputRoot, projectSlug, credEnvName, buildToolMap, validateContract };
+module.exports = {
+  assemble,
+  outputRoot,
+  projectSlug,
+  credEnvName,
+  toolIdFor,
+  buildToolMap,
+  validateContract,
+  resolveBuildSpec,
+  deriveTrigger,
+  ensureWhatsAppParser,
+  toolsIndexSource,
+  envExampleSource,
+  smokeTestSource,
+};

@@ -117,6 +117,9 @@ module.exports = {
   description:
     'Sends a WhatsApp interactive message inside the 24-hour customer window. Use kind "buttons" for up to 3 tappable reply buttons (each button: id + title up to 20 chars), with bodyText and optional headerText/footerText. Use kind "list" for a tappable list menu: bodyText, buttonText (the label that opens the list, up to 20 chars) and sections (each with an optional title and rows of id + title up to 24 chars + optional description up to 72 chars; max 10 rows in total across all sections). The chosen button/row id is sent back to the webhook when the customer taps it.',
   input: z.discriminatedUnion('kind', [buttonsInput, listInput]),
+  outputSchema: z.object({
+    messageId: z.string().optional(),
+  }),
   run: async (credentials, input) => {
     let interactive;
     if (input.kind === 'buttons') {

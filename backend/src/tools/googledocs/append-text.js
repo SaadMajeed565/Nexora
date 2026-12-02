@@ -31,6 +31,10 @@ module.exports = {
     documentId: z.string().min(1, 'A document id is required'),
     text: z.string().min(1, 'Text to append is required'),
   }),
+  outputSchema: z.object({
+    id: z.string(),
+    appendedChars: z.number(),
+  }),
   run: async (credentials, input) => {
     const docs = google.docs({ version: 'v1', auth: getAuth(credentials) });
     const { data } = await docs.documents.get({ documentId: input.documentId });

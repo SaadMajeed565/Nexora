@@ -46,6 +46,14 @@ const ENV_ALLOWED = new Set([
   'src/credentials.js',
   'src/server.js',
   'src/model.js',
+  // Loop-runtime template files (W12): runner.js resolves required
+  // config values from the environment at the single tool-execution
+  // point, and store.js reads the data-directory override — both are
+  // runtime-base configuration points in the same class as server.js,
+  // not tool files. Tool files (catalog or custom) remain forbidden
+  // from reading process.env, exactly as before.
+  'src/runner.js',
+  'src/store.js',
   'smoke-test.js',
 ]);
 
@@ -244,21 +252,78 @@ function runAudit(args) {
 
   // 6. Behavioural gate (fail closed): the audit only certifies a
   // project whose workflow was actually executed by the Tester's
-  // behavioural stage, with no behavioural failures.
+  // behavioural stage, with no behavioural failures. Extended (W5 /
+  // Blocker 10): the evidence must carry the recorded-request log
+  // itself, a truthful recorded-request count, the R1–R5 outcome
+  // checks, and — for WhatsApp agents — the forged-webhook probe
+  // results. Missing recorded-request evidence, any R1–R5 failure, or
+  // missing forged-webhook results each fail the audit on their own,
+  // even if the Tester verdict were somehow "passed".
   const evidence = resolveBehaviouralEvidence(args, projectDir);
   if (!evidence || evidence.ran !== true) {
     fail(
       'No behavioural evidence from the Tester: the behavioural stage did not run (or its result was not provided to the Auditor), so this audit cannot certify that the workflow works. Failing closed.'
     );
-  } else if (evidence.passed !== true) {
-    const reasons = (
-      Array.isArray(evidence.failures) && evidence.failures.length
-        ? evidence.failures
-        : ['the behavioural stage did not pass']
-    )
-      .slice(0, 3)
-      .join(' | ');
-    fail(`The Tester behavioural stage reported failures, so the audit fails: ${reasons}`);
+  } else {
+    if (!Array.isArray(evidence.fetchCalls)) {
+      fail(
+        'Missing recorded-request evidence: the Tester evidence carries no recorded network request log (fetchCalls), so no tool outcome can be verified. Failing closed.'
+      );
+    }
+    if (
+      typeof evidence.recordedRequestCount !== 'number' ||
+      evidence.recordedRequestCount <= 0
+    ) {
+      fail(
+        'Missing recorded-request evidence (R1): the Tester recorded zero tool-bound requests, so no tool demonstrably ran. A trace is a claim, never evidence.'
+      );
+    }
+    const outcomeChecks = evidence.outcomeChecks || {};
+    for (const id of ['R1', 'R2', 'R3', 'R4', 'R5', 'forgedWebhook']) {
+      if (outcomeChecks[id] === false) {
+        fail(`Tester outcome check ${id} failed, so the audit fails.`);
+      }
+    }
+    if (
+      Array.isArray(evidence.failures) &&
+      evidence.failures.some((f) => /^(R[1-5]|Forged-webhook):/.test(String(f)))
+    ) {
+      const first = evidence.failures.find((f) => /^(R[1-5]|Forged-webhook):/.test(String(f)));
+      fail(`Tester outcome evidence contains a failing outcome check, so the audit fails: ${first}`);
+    }
+    const isWhatsAppAgent =
+      (config.trigger && config.trigger.type === 'whatsapp') ||
+      Object.values(config.toolMap || {}).some((t) => t && t.toolkit === 'whatsapp') ||
+      (Array.isArray(config.triggers) &&
+        config.triggers.some((t) => /whatsapp/i.test(String(t)))) ||
+      (Array.isArray(config.tools) &&
+        config.tools.some((t) => t && t.toolkit === 'whatsapp'));
+    if (isWhatsAppAgent) {
+      const forged = evidence.forgedWebhook;
+      if (!forged || !forged.unsigned || !forged.bogus) {
+        fail(
+          'Missing forged-webhook results: this is a WhatsApp agent but the Tester evidence has no forged-webhook probe results (unsigned + bogus signature), so the audit cannot certify the webhook rejects forged payloads. Failing closed.'
+        );
+      } else {
+        for (const kind of ['unsigned', 'bogus']) {
+          if (forged[kind].status !== 401 || forged[kind].requestCount !== 0) {
+            fail(
+              `Forged-webhook probe "${kind}" did not cleanly reject: expected HTTP 401 with zero recorded vendor requests, got HTTP ${forged[kind].status} with ${forged[kind].requestCount} request(s).`
+            );
+          }
+        }
+      }
+    }
+    if (evidence.passed !== true) {
+      const reasons = (
+        Array.isArray(evidence.failures) && evidence.failures.length
+          ? evidence.failures
+          : ['the behavioural stage did not pass']
+      )
+        .slice(0, 3)
+        .join(' | ');
+      fail(`The Tester behavioural stage reported failures, so the audit fails: ${reasons}`);
+    }
   }
 
   for (const f of findings.filter((x) => x.severity === 'warning')) {

@@ -30,6 +30,10 @@ module.exports = {
   input: z.object({
     documentId: z.string().min(1, 'A document id is required'),
   }),
+  outputSchema: z.object({
+    id: z.string(),
+    deleted: z.literal(true),
+  }),
   run: async (credentials, input) => {
     const drive = google.drive({ version: 'v3', auth: getAuth(credentials) });
     await drive.files.delete({ fileId: input.documentId });

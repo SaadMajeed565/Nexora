@@ -33,6 +33,10 @@ module.exports = {
     replaceText: z.string(),
     matchCase: z.boolean().optional().default(false),
   }),
+  outputSchema: z.object({
+    id: z.string(),
+    occurrencesChanged: z.number(),
+  }),
   run: async (credentials, input) => {
     const docs = google.docs({ version: 'v1', auth: getAuth(credentials) });
     const { data } = await docs.documents.batchUpdate({

@@ -1,8 +1,19 @@
 // Module 4, stage 1 — the Builder. A coding-agent stage: it reads the
-// agent's reviewed blueprint (name, tools, workflow) and generates the
-// per-agent code of a standalone project: src/agent.js (the agent's
-// brain: system prompt + per-step handlers) plus one file per custom
-// tool the catalog cannot cover.
+// agent's reviewed blueprint (name, tools, workflow) and produces what
+// the model-in-the-loop runtime actually consumes:
+//
+//   - the BRIEF (agent.config.json's `goal`): the instruction text the
+//     agent's model works from — job, order of work, guardrails;
+//   - a fallback sentence for cannot-complete cases;
+//   - requiredConfig declarations for every operational value the
+//     user did not supply (Blocker 6) — referenced in the brief ONLY
+//     as {{config.KEY}}, never baked in as literals;
+//   - one file per custom tool the catalog cannot cover.
+//
+// There is NO per-agent handler code anymore: the loop runtime hands
+// the model the tool list every turn and the model chooses the calls,
+// so the old src/agent.js ({ systemPrompt, handlers }) is not
+// generated, and assembly would not ship it if it were.
 //
 // Tool selection is TWO-LEVEL (user decision 2026-12-01, anti-bloat):
 // the model never sees all 194 tool schemas. Level 1 shows one summary
@@ -47,7 +58,19 @@ const level2Schema = z.object({
     .optional(),
 });
 
-const filesSchema = z.object({
+const requiredConfigEntrySchema = z.object({
+  key: z.string().min(1),
+  label: z.string().min(1),
+  reason: z.string().min(1),
+});
+
+// What generation returns in the loop era: the brief bundle plus any
+// custom tool files. `files` may be empty (no custom tools needed) —
+// there is no mandatory src/agent.js anymore.
+const briefOutputSchema = z.object({
+  brief: z.string().min(1, 'A brief (goal) is required'),
+  fallback: z.string().optional(),
+  requiredConfig: z.array(requiredConfigEntrySchema).optional(),
   files: z
     .array(
       z.object({
@@ -55,16 +78,14 @@ const filesSchema = z.object({
         content: z.string().min(1),
       })
     )
-    .min(1, 'At least one file is required'),
+    .optional(),
 });
 
 // A compact, complete picture of the agent for the model: its blueprint
-// tools and workflow are the spec the generated code must implement.
-// Every step's FULL config is included — config carries `produces`
-// (the name the step's result is stored under) and `compose`, and the
-// Builder cannot write correct handlers without seeing them (audit
-// Area 1, F1/F3). The brief also states the variable-keying rule with
-// the workflow's ACTUAL produces names, and the agent's governance.
+// tools and workflow are the SPECIFICATION the brief must implement.
+// The workflow steps stay in the brief as the reviewed, human-readable
+// spec of the behaviour — but they are data for the brief writer, not
+// code to wire: the loop runtime executes the brief, not the steps.
 function agentBrief(agent) {
   const workflow = agent.workflow || [];
   const tools = (agent.tools || [])
@@ -85,43 +106,33 @@ function agentBrief(agent) {
       return `- ${bits.join(' | ')}`;
     })
     .join('\n');
-  // Variable keying, with this workflow's actual names: the runner
-  // stores each step's result under BOTH the step id and the step's
-  // `produces` name (when set); the trigger payload is stored the
-  // same way under the trigger step's id / produces name.
-  const keying = [];
-  const trigger = workflow.find((s) => s.type === 'trigger');
-  if (trigger) {
-    const triggerProduces = trigger.config && trigger.config.produces;
-    keying.push(
-      `- Trigger payload: read it as ctx.vars['${trigger.id}']` +
-        (triggerProduces ? ` or ctx.vars['${triggerProduces}']` : '') +
-        ` — an object { message, sender, ...extra fields } (message = the incoming text, sender = who sent it).`
-    );
-  }
-  for (const s of workflow) {
-    if (s.config && s.config.produces) {
-      keying.push(
-        `- Step "${s.id}" produces "${s.config.produces}": read its result as ctx.vars['${s.id}'] or ctx.vars['${s.config.produces}'].`
-      );
-    } else if (s.type !== 'trigger') {
-      keying.push(`- Step "${s.id}" declares no produces name: read its result as ctx.vars['${s.id}'].`);
-    }
-  }
   const governance = getGovernance(agent);
   const governanceLine = governance.disabledToolkits.length
     ? `Governance: toolkits DISABLED for this agent (never select, use, or rely on them): ${governance.disabledToolkits.join(', ')}; writePolicy: ${governance.writePolicy}.`
     : `Governance: no toolkits disabled; writePolicy: ${governance.writePolicy}.`;
-  return [
+  const lines = [
     `Agent name: ${agent.name}`,
     `Description: ${agent.description}`,
     `Fallback behaviour: ${agent.fallback}`,
     `Triggers: ${(agent.triggers || []).join('; ') || 'a user message'}`,
     governanceLine,
     `Blueprint tools (what the agent must be able to do):\n${tools || '- none'}`,
-    `Workflow:\n${steps || '- none'}`,
-    `Variable keying (how step results are stored in ctx.vars):\n${keying.join('\n') || '- no steps'}`,
-  ].join('\n');
+    `Workflow (the reviewed specification of the behaviour — the brief you write must cover it, but no code wires these steps):\n${steps || '- none'}`,
+  ];
+  if (agent.trigger && typeof agent.trigger === 'object' && agent.trigger.type) {
+    lines.push(`Declared trigger: ${JSON.stringify(agent.trigger)}`);
+  }
+  if (typeof agent.goal === 'string' && agent.goal) {
+    lines.push(`Blueprint goal draft (the brief to refine, keeping its {{config.*}} references intact):\n${agent.goal}`);
+  }
+  if (Array.isArray(agent.requiredConfig) && agent.requiredConfig.length) {
+    lines.push(
+      `Already-declared required config (keep these declarations; reference them only as {{config.KEY}}):\n${agent.requiredConfig
+        .map((e) => `- ${e.key} — ${e.label || ''} (${e.reason || ''})`)
+        .join('\n')}`
+    );
+  }
+  return lines.join('\n');
 }
 
 const LEVEL1_SYSTEM = `You are Nexora's Builder, a coding agent that assembles standalone automation agents. This is LEVEL 1 of tool selection: you see one summary line per toolkit in the tool catalog — never the full tool list.
@@ -177,7 +188,11 @@ async function selectToolkits(agent, log) {
 
 const LEVEL2_SYSTEM = `You are Nexora's Builder. This is LEVEL 2 of tool selection: you see the FULL details of only the toolkits chosen in Level 1.
 
-For every blueprint tool of the agent, pick the ONE catalog tool that implements it: return its toolkit and its exact catalog "name", and set "serves" to the blueprint tool's name. Pick an extra catalog tool only when a workflow step clearly needs it. Do NOT invent tool names — a pick that is not in the lists below is discarded.
+For every blueprint tool of the agent, pick the ONE catalog tool that implements it: return its toolkit and its exact catalog "name", and set "serves" to the blueprint tool's name. Pick an extra catalog tool only when the agent's job clearly needs it. Do NOT invent tool names — a pick that is not in the lists below is discarded.
+
+Output-contract discipline: assembly refuses to package a tool that declares no output schema (its entry below shows no "outputs:" list). If the only tool covering a capability declares no outputs, still pick it and let assembly's named finding surface the gap — never substitute a different tool that does a different job.
+
+If the agent's channel is WhatsApp (its job is answering incoming WhatsApp messages), the selection MUST include both the WhatsApp incoming-message parser tool and a WhatsApp send tool — an agent that can receive but cannot reply does not build.
 
 If a blueprint capability is covered by NO catalog tool in the lists, declare it in "customTools" instead: a clear name, what it must do, and why no catalog tool covers it. Custom tools are written as code by the Builder and audited hardest, so declare one only when truly needed.`;
 
@@ -235,36 +250,30 @@ async function selectTools(agent, toolkits, log) {
   return { catalogTools: picked, customTools };
 }
 
-// The runtime contract the generated code must fit. Kept in one place:
+// The generation contract for the loop runtime. Kept in one place:
 // generation and repair prompts share it verbatim.
-const RUNTIME_CONTRACT = `The generated project is a standalone Node.js (CommonJS) Express agent. A shared runtime base is provided — you do NOT write server.js, the workflow runner, credentials loading, or the tool registry. You write ONLY these files:
+const BRIEF_CONTRACT = `The generated project is a standalone Node.js agent running a MODEL-IN-THE-LOOP runtime. There is NO step graph, NO workflow runner and NO per-agent handler code: at run time the agent's model receives the brief plus the full tool list (real catalog descriptions and input schemas) and chooses the tool calls itself, inside hard limits. You do NOT write src/agent.js, server code, step wiring, handlers, or routing logic. You produce exactly three things:
 
-1. "src/agent.js" — the agent's brain. It must export exactly:
-   module.exports = { systemPrompt, handlers }
-   - systemPrompt: a string that makes the model behave as this agent (name, job, tone), built from the agent's description and fallback behaviour.
-   - handlers: an object mapping workflow step ids to async functions. Include a handler ONLY for steps that need custom glue; the runtime runs every other step with sensible defaults. A handler receives ctx = { tools, credentialsByToolkit, vars, input, model, step } where tools.getTool(toolkit, name) returns a catalog tool module ({ run(credentials, input) }), vars holds earlier step results, input = { message }.
-     - A TOOL step handler may return { input } to override the tool call's input, or { output } to skip the call and use that value as the step result, or nothing/undefined for the default call (the step's config becomes the input).
-     - A DECISION step handler may return { goto: "<step id>" } to choose the branch.
-   Keep handlers small and defensive: wrap risky work in try/catch and fall back to the default behaviour.
+1. "brief" — the agent's goal text: the system instruction its model works from. Write it as direct instructions covering:
+   - the agent's job and the order to do the work in (look things up before answering from them; check before creating);
+   - GUARDRAILS, always: answer only from content a tool actually retrieved — never from memory or invention; when a lookup finds nothing, say honestly that it was not found (a failed tool call is a FAILURE, never "not found" — report it as a failure or try a different approach); hand over to a human using the configured handover target when the task cannot be completed; never claim a message was sent, a record was created, or any other side effect happened unless the tool that does it returned success;
+   - the agent's tools referred to ONLY by what they really do — the catalog descriptions in the selection brief below are the ground truth of each tool's capability and return shape; never attribute a capability, field, or behaviour to a tool that its description does not state.
+   - NEVER instruct the model to call the incoming-message parser / ingress tool (for example a "Read incoming messages" tool that parses the incoming WhatsApp/webhook payload): the customer's message is already in the conversation the model receives, and that parser is plumbing excluded from the model's tool set, so any brief step telling the model to call it is unactionable.
+2. "fallback" — one sentence the agent uses when it cannot complete a task (for example: apologise, say plainly what could not be done, and offer the human handover).
+3. "requiredConfig" — declarations for operator-supplied values, under the NEVER-INVENT rule below.
 
-VARIABLE KEYING — read earlier results ONLY these ways:
-(a) Step results: the runner stores each step's result under BOTH keys — ctx.vars['<step id>'] and, when the step's config declares one, ctx.vars['<produces name>']. The brief's "Variable keying" section lists this workflow's actual step ids and produces names; reference ONLY those keys. Reading any other ctx.vars key yields undefined and silently takes error branches.
-(b) Trigger payload: the payload that fired the workflow is stored under ctx.vars['<trigger step id>'] and ctx.vars['<trigger produces name>'] (the trigger step's config.produces, when set). Its shape is { message, sender, ...extra fields }: message is the incoming text, sender identifies who sent it. Reply/recipient values come from there — never invent a fallback recipient.
+NEVER-INVENT RULE (mandatory): any concrete operational value the user did NOT supply — spreadsheet IDs, sheet ranges, recipient addresses, channel names or IDs, handover phone numbers, search scopes, folder or document IDs — must be declared as a requiredConfig entry { key: "<ENV_NAME>", label: "<what it is>", reason: "<why the agent needs it>" } and referenced in the brief ONLY as {{config.ENV_NAME}} — never baked into the brief (or anywhere else) as a literal. Keys are ENV names: uppercase letters, digits and underscores, starting with a letter or underscore. Values the user DID supply may appear as literals.
 
-COMPOSING OUTGOING MESSAGES:
-(c) A tool step that sends a user-facing message (chat, email, SMS, WhatsApp, ...) MUST carry config.compose = { field: '<the tool input field that holds the message text>', instruction?: '<optional guidance>' } in its step config: the runner then uses the model to compose that field's text from the conversation and earlier step results BEFORE the tool runs. "compose" and "produces" are reserved config keys, not tool inputs. Handlers must NOT build user-facing text from raw tool results, and using JSON.stringify of a tool result as user-facing text is FORBIDDEN.
+CRM / LEAD RULE (mandatory for lead-capture and CRM-shaped agents): the brief must instruct the agent to (a) create a contact ONLY when the submitter provided a valid email address — an address merely mentioned in passing or belonging to someone else is not the submitter's; (b) ALWAYS check for an existing contact first; (c) if that check errors, do NOT create — report the failure honestly. Dedupe fails closed, never open.
 
-DECISION ROUTING:
-(d) A decision step handler must NOT implement semantic routing with keyword/string matching (no includes()/indexOf()/regex tests against the message text to pick a branch). Semantic routing is the model's job: return no goto (return undefined or {}) and let the model decide. Handlers may only do structural / data-shaping work (reading vars, reshaping values, checking that a value exists).
-
-2. One file per declared custom tool, at "src/tools/<file>" where <file> is given for each custom tool below. A custom tool file follows the catalog contract EXACTLY:
+4. Custom tool files — ONLY the custom tools declared in the selection, one file each at "src/tools/<file>" where <file> is given for each below. A custom tool file follows the catalog contract EXACTLY:
    - CommonJS, self-contained: only its own npm SDK (if any), zod, and Node built-ins. No relative requires, no Nexora imports.
    - Never reads process.env, never hardcodes any credential or key.
    - Starts with a header comment naming the tool and an "Expected credentials: { ... }" line.
-   - Exports { toolkit: 'custom', name: '<the tool name>', description: '<one line>', input: <a zod object schema>, run: async (credentials, input) => ({ ... }) }.
+   - Exports { toolkit: 'custom', name: '<the tool name>', description: '<one line>', write: <true if the tool changes anything outside the agent, false if it only reads>, input: <a zod object schema>, outputSchema: <a zod schema for the return value — REQUIRED, assembly refuses tools without one>, run: async (credentials, input) => ({ ... }) }.
    - run() validates credentials first and throws a clear Error('<name>: credentials are required (...)') when they are missing.
 
-Rules for ALL files: real JavaScript, no placeholders, no TODOs, no secrets or API keys anywhere (credentials always arrive as the credentials argument), no require() of anything outside the file's own SDK + zod + Node built-ins.`;
+Rules: no placeholders or TODOs in tool code, no secrets or API keys anywhere (credentials always arrive as the credentials argument), no require() of anything outside the file's own SDK + zod + Node built-ins. The brief is prose, not code — the never-invent rule above is the one place a {{config.KEY}} reference is required, and it is not a placeholder: it is how declared config reaches the brief.`;
 
 function selectionBrief(selection) {
   const cat = selection.catalogTools
@@ -273,43 +282,90 @@ function selectionBrief(selection) {
         t.inputs && t.inputs.length
           ? ` | inputs: ${t.inputs.map((f) => `${f.name}: ${f.type} (${f.required ? 'required' : 'optional'})`).join(', ')}`
           : '';
-      return `- "${t.name}" (toolkit: ${t.toolkit}) — ${t.description}${fields}${t.serves ? ` [implements blueprint tool "${t.serves}"]` : ''}`;
+      const outputs =
+        t.hasOutputSchema && Array.isArray(t.outputShape) && t.outputShape.length
+          ? ` | outputs: ${t.outputShape.map((f) => `${f.name}: ${f.type} (${f.required ? 'required' : 'optional'})`).join(', ')}`
+          : ' | outputs: NOT declared (assembly will refuse this tool until its catalog file declares an outputSchema)';
+      return `- "${t.name}" (toolkit: ${t.toolkit}) — ${t.description}${fields}${outputs}${t.serves ? ` [implements blueprint tool "${t.serves}"]` : ''}`;
     })
     .join('\n');
   const custom = selection.customTools
     .map((c) => `- "${c.name}" at src/tools/${c.file} — ${c.description} (why custom: ${c.reason})`)
     .join('\n');
-  return `Catalog tools available to the agent (already copied into the project, call them via tools.getTool(toolkit, name) or let the runtime call them by workflow step):\n${cat || '- none'}\n\nCustom tools to write:\n${custom || '- none'}`;
+  return `Catalog tools available to the agent (already copied into the project; the runtime offers them to the model by these exact descriptions):\n${cat || '- none'}\n\nCustom tools to write:\n${custom || '- none'}`;
+}
+
+// The files Map carries the brief bundle as attached properties
+// (files.brief / files.fallback / files.requiredConfig) alongside the
+// custom-tool file entries: the orchestrator passes this one object
+// from generation through repair rounds into assembly, so the brief
+// travels with the files it was generated beside.
+function bundleFiles(out, log) {
+  const files = new Map();
+  for (const f of out.files || []) {
+    if (f.path === 'src/agent.js') {
+      log('builder', 'Generated src/agent.js was dropped — the loop runtime ships no handler code; the brief is the agent.');
+      continue;
+    }
+    files.set(f.path, f.content);
+  }
+  files.brief = out.brief;
+  files.fallback = out.fallback || undefined;
+  files.requiredConfig = out.requiredConfig || [];
+  return files;
+}
+
+function assertCustomToolFiles(selection, files, log) {
+  for (const c of selection.customTools || []) {
+    if (!files.has(`src/tools/${c.file}`)) {
+      throw new Error(`Builder did not produce the declared custom tool file src/tools/${c.file} ("${c.name}").`);
+    }
+  }
 }
 
 async function generateFiles(agent, selection, log) {
   const out = await generateStructured({
-    system: `You are Nexora's Builder, a coding agent. Generate the per-agent code files for a standalone automation agent.\n\n${RUNTIME_CONTRACT}`,
-    prompt: `${agentBrief(agent)}\n\n${selectionBrief(selection)}\n\nGenerate "src/agent.js" and every custom tool file listed above. Return the files as { path, content } with the exact paths named above.`,
-    schema: filesSchema,
+    system: `You are Nexora's Builder, a coding agent. Produce the brief bundle and custom tool files for a standalone automation agent.\n\n${BRIEF_CONTRACT}`,
+    prompt: `${agentBrief(agent)}\n\n${selectionBrief(selection)}\n\nReturn the brief, the fallback sentence, the requiredConfig declarations, and every custom tool file listed above (no custom tools declared means no files).`,
+    schema: briefOutputSchema,
     task: 'builder',
     agent,
   });
-  const files = new Map(out.files.map((f) => [f.path, f.content]));
-  log('builder', `Generated ${files.size} file(s): ${[...files.keys()].join(', ')}.`);
+  const files = bundleFiles(out, log);
+  assertCustomToolFiles(selection, files, log);
+  log(
+    'builder',
+    `Generated the brief (${files.brief.length} chars), ${(files.requiredConfig || []).length} required-config declaration(s), and ${files.size} custom tool file(s).`
+  );
   return files;
 }
 
 async function repairFiles(agent, selection, files, findings, log) {
-  const current = [...files.entries()]
+  const currentFiles = [...files.entries()]
     .map(([p, c]) => `--- ${p} ---\n${c}`)
     .join('\n\n');
+  const currentBrief = [
+    `Current brief:\n${files.brief || agent.goal || '(none)'}`,
+    `Current fallback: ${files.fallback || agent.fallback || '(none)'}`,
+    `Current requiredConfig: ${JSON.stringify(files.requiredConfig || agent.requiredConfig || [])}`,
+  ].join('\n\n');
   const problems = findings.map((f) => `- [${f.stage}] ${f.message}`).join('\n');
   const out = await generateStructured({
-    system: `You are Nexora's Builder, a coding agent. The Tester and Auditor reviewed the generated project and found problems. Fix them by returning corrected versions of the affected files (you may return any of the project files listed below; unchanged files keep their current content).\n\n${RUNTIME_CONTRACT}`,
-    prompt: `${agentBrief(agent)}\n\n${selectionBrief(selection)}\n\nProblems to fix:\n${problems}\n\nCurrent files:\n${current}\n\nReturn the corrected files as { path, content }.`,
-    schema: filesSchema,
+    system: `You are Nexora's Builder, a coding agent. The Tester and Auditor reviewed the generated project and found problems. Fix them by returning a corrected brief bundle: repair rounds repair the brief, the requiredConfig declarations, and the custom tool files — there is no handler code or step wiring to fix, so a finding about behaviour is fixed in the brief's instructions, and a finding about an undeclared value is fixed by declaring it in requiredConfig and referencing it as {{config.KEY}}.\n\n${BRIEF_CONTRACT}`,
+    prompt: `${agentBrief(agent)}\n\n${selectionBrief(selection)}\n\nProblems to fix:\n${problems}\n\n${currentBrief}\n\nCurrent custom tool files:\n${currentFiles || '(none)'}\n\nReturn the full corrected brief, fallback, requiredConfig, and every custom tool file (corrected or not).`,
+    schema: briefOutputSchema,
     task: 'builder',
     agent,
   });
-  const merged = new Map(files);
-  for (const f of out.files) merged.set(f.path, f.content);
-  log('builder', `Repair returned ${out.files.length} corrected file(s).`);
+  const merged = bundleFiles(out, log);
+  // Any custom tool file the repair did not mention keeps its current
+  // content (the repair was told to return them all, but a dropped
+  // unchanged file must not become a missing-file failure).
+  for (const [p, c] of files.entries()) {
+    if (!merged.has(p)) merged.set(p, c);
+  }
+  assertCustomToolFiles(selection, merged, log);
+  log('builder', `Repair returned a corrected brief and ${merged.size} custom tool file(s).`);
   return merged;
 }
 
@@ -319,4 +375,5 @@ module.exports = {
   generateFiles,
   repairFiles,
   agentBrief,
+  BRIEF_CONTRACT,
 };

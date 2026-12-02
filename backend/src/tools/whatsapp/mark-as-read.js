@@ -43,6 +43,10 @@ module.exports = {
   input: z.object({
     messageId: z.string().min(1, 'An incoming message id (wamid) is required'),
   }),
+  outputSchema: z.object({
+    success: z.boolean(),
+    messageId: z.string(),
+  }),
   run: async (credentials, input) => {
     const data = await waPost(credentials, { messaging_product: 'whatsapp', status: 'read', message_id: input.messageId });
     return { success: data.success !== false, messageId: input.messageId };

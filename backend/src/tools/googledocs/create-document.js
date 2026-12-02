@@ -31,6 +31,10 @@ module.exports = {
     title: z.string().min(1, 'A title is required'),
     text: z.string().optional(),
   }),
+  outputSchema: z.object({
+    id: z.string(),
+    title: z.string(),
+  }),
   run: async (credentials, input) => {
     const docs = google.docs({ version: 'v1', auth: getAuth(credentials) });
     const { data } = await docs.documents.create({ requestBody: { title: input.title } });

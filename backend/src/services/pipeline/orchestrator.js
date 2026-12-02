@@ -96,6 +96,27 @@ async function runBuild(buildId) {
     build.stages[name] = { status, detail, at: new Date() };
     await build.save();
   };
+  // Append-only per-round history (F36/RC6). The Build model
+  // (backend/src/models/Build.js — read for this decision) has NO
+  // rounds array and NO length cap on strings: `stages.*.detail` is a
+  // plain String (the current round's slot, overwritten per round by
+  // design) and `log` is an append-only array of { at, stage, message }
+  // with unbounded String messages. So the full per-round history is
+  // preserved in `build.log`: every round's Tester/Auditor findings are
+  // appended there in full and are NEVER overwritten — a later round's
+  // success adds its own lines but cannot erase an earlier failure.
+  // Stage details are no longer truncated to 500 chars either: the
+  // schema does not require it, and truncation destroyed findings.
+  const appendRoundHistory = async (round, stageName, result, extra = '') => {
+    const errors = (result.findings || []).filter((f) => f.severity === 'error');
+    const summary =
+      errors.length === 0
+        ? `Round ${round} ${stageName}: passed.${extra ? ` ${extra}` : ''}`
+        : `Round ${round} ${stageName}: FAILED with ${errors.length} finding(s): ${errors
+            .map((f) => f.message)
+            .join(' | ')}${extra ? ` ${extra}` : ''}`;
+    await log(stageName, summary);
+  };
 
   build.status = 'running';
   build.startedAt = new Date();
@@ -144,6 +165,9 @@ async function runBuild(buildId) {
         await setStage('assembly', 'failed', err.message);
         await setStage('tester', 'skipped', 'Not run: assembly failed');
         await setStage('auditor', 'skipped', 'Not run: assembly failed');
+        // Append-only history: preserve this round's failure in the
+        // log even if a later round succeeds.
+        await log('assembly', `Round ${round} assembly: FAILED with 1 finding(s): ${err.message}`);
         lastFindings = [{ stage: 'assembly', severity: 'error', message: err.message }];
         if (round === MAX_REPAIR_ROUNDS) break;
         await log(
@@ -171,11 +195,20 @@ async function runBuild(buildId) {
       await setStage('tester', 'running', 'Syntax, install, load, boot, smoke');
       const testResult = await runTests({ projectDir, log: stageLog });
       await flushLog();
-      await setStage(
-        'tester',
-        testResult.passed ? 'passed' : 'failed',
-        testResult.passed ? 'Project runs' : testResult.findings.map((f) => f.message).join(' | ').slice(0, 500)
-      );
+      // Truthful pass line: state the recorded tool-bound request
+      // count that was actually observed. Never claim "recorded tool
+      // calls" when the count is 0.
+      const recordedCount =
+        testResult.behavioural && typeof testResult.behavioural.recordedRequestCount === 'number'
+          ? testResult.behavioural.recordedRequestCount
+          : 0;
+      const testerPassDetail = testResult.passed
+        ? recordedCount > 0
+          ? `Project runs — ${recordedCount} recorded tool-bound request(s) observed by the Tester`
+          : 'Project runs — 0 recorded tool-bound requests (no tool call was observed)'
+        : testResult.findings.map((f) => f.message).join(' | ');
+      await setStage('tester', testResult.passed ? 'passed' : 'failed', testerPassDetail);
+      await appendRoundHistory(round, 'tester', testResult, testerPassDetail);
 
       let auditResult = { passed: true, findings: [] };
       if (testResult.passed) {
@@ -187,10 +220,15 @@ async function runBuild(buildId) {
           auditResult.passed ? 'passed' : 'failed',
           auditResult.passed
             ? 'Audit clean'
-            : auditResult.findings.filter((f) => f.severity === 'error').map((f) => f.message).join(' | ').slice(0, 500)
+            : auditResult.findings.filter((f) => f.severity === 'error').map((f) => f.message).join(' | ')
         );
+        await appendRoundHistory(round, 'auditor', auditResult);
       } else {
         await setStage('auditor', 'skipped', 'Not run: the Tester failed');
+        await log(
+          'auditor',
+          `Round ${round} auditor: skipped — the Tester failed; the round's Tester findings above are preserved.`
+        );
       }
 
       if (testResult.passed && auditResult.passed) {

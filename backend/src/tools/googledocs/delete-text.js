@@ -32,6 +32,10 @@ module.exports = {
     startIndex: z.number().int().min(1, 'Start index must be at least 1'),
     endIndex: z.number().int().min(2, 'End index must be greater than the start index'),
   }).refine((v) => v.endIndex > v.startIndex, { message: 'End index must be greater than start index' }),
+  outputSchema: z.object({
+    id: z.string(),
+    deletedChars: z.number(),
+  }),
   run: async (credentials, input) => {
     const docs = google.docs({ version: 'v1', auth: getAuth(credentials) });
     await docs.documents.batchUpdate({

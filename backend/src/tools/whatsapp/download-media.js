@@ -43,6 +43,12 @@ module.exports = {
   input: z.object({
     mediaId: z.string().min(1, 'A media id is required'),
   }),
+  outputSchema: z.object({
+    mediaId: z.string(),
+    mimeType: z.string().nullable(),
+    size: z.number(),
+    dataBase64: z.string(),
+  }),
   run: async (credentials, input) => {
     const { token } = getCredentials(credentials);
     const metaRes = await fetch(`https://graph.facebook.com/${GRAPH_API_VERSION}/${input.mediaId}`, { headers: { Authorization: 'Bearer ' + token } });

@@ -34,6 +34,9 @@ module.exports = {
     to: z.string().min(1, 'A recipient phone number is required (country code, no +)'),
     message: z.string().min(1, 'A message is required'),
   }),
+  outputSchema: z.object({
+    messageId: z.string().optional(),
+  }),
   run: async (credentials, input) => {
     const { token, phoneNumberId } = getCredentials(credentials);
     const res = await fetch(

@@ -32,6 +32,11 @@ module.exports = {
     index: z.number().int().min(1, 'Index must be at least 1'),
     text: z.string().min(1, 'Text to insert is required'),
   }),
+  outputSchema: z.object({
+    id: z.string(),
+    insertedChars: z.number(),
+    index: z.number(),
+  }),
   run: async (credentials, input) => {
     const docs = google.docs({ version: 'v1', auth: getAuth(credentials) });
     await docs.documents.batchUpdate({

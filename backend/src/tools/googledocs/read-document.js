@@ -33,6 +33,12 @@ module.exports = {
   input: z.object({
     documentId: z.string().min(1, 'A document id is required'),
   }),
+  outputSchema: z.object({
+    id: z.string(),
+    title: z.string().optional(),
+    content: z.string(),
+    truncated: z.boolean().optional(),
+  }),
   run: async (credentials, input) => {
     const docs = google.docs({ version: 'v1', auth: getAuth(credentials) });
     const { data } = await docs.documents.get({ documentId: input.documentId });

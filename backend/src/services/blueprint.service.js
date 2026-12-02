@@ -34,10 +34,31 @@ const stepSchema = z.object({
   else: z.string().min(1, 'Else target step id is required').optional(),
 });
 
+// One operator-supplied config declaration (Blocker 6): a concrete
+// operational value the agent needs at run time that the user did NOT
+// supply in their prompt (a spreadsheet ID, a handover phone number, a
+// Slack channel, a search scope...). The blueprint declares it here
+// and references it in the goal ONLY as {{config.KEY}}; the operator
+// supplies the value at deploy time, and the generated agent stays
+// not-ready until they do. `key` must be a valid ENV name.
+const requiredConfigEntrySchema = z.object({
+  key: z.string().min(1, 'Config key is required'),
+  label: z.string().min(1, 'Config label is required'),
+  reason: z.string().min(1, 'Config reason is required'),
+});
+
 // The plain object schema: this exact shape is what the AI is asked
 // to generate (Output.object in generateBlueprint) — it must stay a
 // bare z.object so the SDK's JSON-schema conversion (and anything
 // inspecting .shape) sees the fields directly.
+//
+// Loop-era fields: `goal` is the brief draft the model-in-the-loop
+// runtime actually executes (the workflow below stays as the
+// human-review specification), and `requiredConfig` declares the
+// operator-supplied values the goal depends on. Both are optional in
+// the schema so review edits from clients that predate them still
+// validate; generateBlueprint refuses to return a blueprint without a
+// goal (see the regeneration loop there).
 const blueprintObjectSchema = z.object({
   name: z.string().min(2, 'Blueprint name is required'),
   purpose: z.string().min(10, 'Purpose must be at least 10 characters'),
@@ -45,6 +66,8 @@ const blueprintObjectSchema = z.object({
   workflow: z.array(stepSchema).min(1, 'At least one workflow step is required'),
   triggers: z.array(z.string().min(1)).min(1, 'At least one trigger is required'),
   fallback: z.string().min(1, 'Fallback behaviour is required'),
+  goal: z.string().min(1, 'Goal brief is required').optional(),
+  requiredConfig: z.array(requiredConfigEntrySchema).optional(),
 });
 
 // The validating schema used on every blueprint WRITE path (review
@@ -77,6 +100,8 @@ Rules:
 - Order steps naturally: classify or assess first, then act on the result (check sentiment before deciding to escalate; look up the data before answering from it).
 - triggers: how the agent starts (for example "new email arrives", "user sends a message").
 - fallback: one sentence describing what the agent does when it cannot complete a task (ask the user, log the failure, retry once).
+- goal: the agent's brief — the instruction text the running agent's model works from. Write it as direct instructions to the agent: its job, the order to do things in, and the guardrails (answer only from content it actually retrieved; when a lookup finds nothing, say so honestly instead of inventing an answer; hand over to a human using the configured handover target when it cannot complete the task; never claim a message was sent or a record created unless the tool that does it succeeded). The workflow steps are the human-review specification of the same behaviour; the goal is what actually runs, so it must stand on its own.
+- requiredConfig — NEVER INVENT OPERATIONAL VALUES: any concrete value the agent needs that the user did not supply in their prompt (spreadsheet IDs, sheet ranges, recipient addresses, Slack channels, handover phone numbers, search scopes, folder IDs) must NOT appear as a literal anywhere — not in step config, not in the goal. Instead declare one entry per value in "requiredConfig" ({ "key": "<ENV_NAME>", "label": "<what it is>", "reason": "<why the agent needs it>" }) and reference it in the goal ONLY as {{config.ENV_NAME}}. Keys are ENV names: uppercase letters, digits and underscores, starting with a letter or underscore. Values the user DID supply may be used as literals.
 - Keep names short and clear. Do not invent tools that do not exist.`;
 
 // Every next / else / branches[].goto must reference a step id in the
@@ -324,6 +349,52 @@ function buildBlueprintSystemPrompt() {
 // inputs (same set assembly's validateContract uses).
 const BLUEPRINT_RESERVED_CONFIG_KEYS = new Set(['produces', 'compose']);
 
+// A requiredConfig key becomes an environment variable name in the
+// generated project, so it must be a valid ENV name.
+const ENV_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+// Loop-era contract checks for the goal + requiredConfig pair
+// (Blocker 6): every {{config.KEY}} the goal references must be
+// declared, and every declaration must be well-formed. Returns named
+// violation strings ([] when sound, or when the blueprint predates
+// the loop fields and carries neither).
+function validateRequiredConfig(blueprint) {
+  const violations = [];
+  const entries =
+    blueprint && Array.isArray(blueprint.requiredConfig)
+      ? blueprint.requiredConfig
+      : [];
+  const declared = new Set();
+  for (const entry of entries) {
+    const key = entry && typeof entry.key === 'string' ? entry.key : '';
+    if (!key || !ENV_NAME_PATTERN.test(key)) {
+      violations.push(
+        `requiredConfig entry "${key || '(missing key)'}" is malformed: "key" must be a valid ENV name (letters, digits and underscores, starting with a letter or underscore).`
+      );
+      continue;
+    }
+    if (declared.has(key)) {
+      violations.push(`requiredConfig declares "${key}" more than once.`);
+      continue;
+    }
+    declared.add(key);
+    if (!entry.label || !entry.reason) {
+      violations.push(
+        `requiredConfig entry "${key}" is malformed: it needs a "label" and a "reason" so the operator knows what to supply.`
+      );
+    }
+  }
+  const goal = blueprint && typeof blueprint.goal === 'string' ? blueprint.goal : '';
+  for (const m of goal.matchAll(/\{\{config\.([A-Za-z_][A-Za-z0-9_]*)\}\}/g)) {
+    if (!declared.has(m[1])) {
+      violations.push(
+        `Goal references {{config.${m[1]}}} but requiredConfig does not declare "${m[1]}" — declare it, or remove the reference. Invented values must be declared, never baked in as literals.`
+      );
+    }
+  }
+  return violations;
+}
+
 // Blueprint-level contract validation: the assembly contract rules
 // that can be decided before a build exists —
 //  (c') every tool step's config keys (minus reserved keys and the
@@ -338,7 +409,7 @@ const BLUEPRINT_RESERVED_CONFIG_KEYS = new Set(['produces', 'compose']);
 // honours the contract). An unknown toolkit is itself a violation —
 // its steps' configs can never be checked or run.
 function validateBlueprintContract(blueprint) {
-  const violations = [];
+  const violations = [...validateRequiredConfig(blueprint)];
   const tools = (blueprint && blueprint.tools) || [];
   const workflow = (blueprint && blueprint.workflow) || [];
   const toolsByName = new Map(tools.map((t) => [t.name, t]));
@@ -476,6 +547,15 @@ async function generateBlueprint(prompt) {
     const semanticError = validateBlueprintSemantics(output);
     if (semanticError) violations.push(semanticError);
     violations.push(...validateBlueprintContract(output));
+    // The loop runtime executes the goal brief, not the step graph: a
+    // blueprint without one cannot be built, so its absence is a
+    // regeneration violation here (the schema keeps the field optional
+    // only so older review-edit payloads still validate).
+    if (!output.goal || !String(output.goal).trim()) {
+      violations.push(
+        'Blueprint has no "goal" brief — the running agent executes the goal, so draft it (job, order of work, guardrails) and declare any value the user did not supply in requiredConfig instead of inventing it.'
+      );
+    }
     if (!violations.length) return output;
     lastViolations = violations;
     const toolkitsInPlay = [
@@ -507,6 +587,8 @@ async function generateBlueprint(prompt) {
 module.exports = {
   blueprintSchema,
   blueprintObjectSchema,
+  requiredConfigEntrySchema,
+  validateRequiredConfig,
   toolSchema,
   stepSchema,
   generateBlueprint,

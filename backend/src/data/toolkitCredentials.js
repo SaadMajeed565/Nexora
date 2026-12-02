@@ -252,6 +252,16 @@ module.exports = {
   whatsapp: [
     { key: 'token', label: 'Token', secret: true, required: true },
     { key: 'phoneNumberId', label: 'Phone Number ID', secret: false, required: true, help: 'Sender phone number ID from the Meta developer dashboard' },
+    // Webhook trust fields (Blocker 2): the generated runtime verifies
+    // every inbound webhook against the app secret and answers Meta's
+    // subscription handshake with the verify token. They are stored in
+    // the vault like any other field; deploy passes them through to the
+    // generated project's plain webhook env vars. required stays false
+    // here because a send-only WhatsApp connection is legitimate at
+    // vault level — the generated runtime's own readiness gate is what
+    // requires the app secret for a WhatsApp-trigger agent.
+    { key: 'appSecret', label: 'App Secret', secret: true, required: false, help: 'Meta app secret — the generated agent uses it to verify webhook signatures (X-Hub-Signature-256)' },
+    { key: 'verifyToken', label: 'Verify Token', secret: true, required: false, help: 'Must match the verify token configured in the Meta app dashboard (Webhook settings)' },
   ],
   woocommerce: [
     { key: 'siteUrl', label: 'Site URL', secret: false, required: true },

@@ -31,9 +31,19 @@ module.exports = {
     query: z.string().min(1, 'A search query is required (e.g. "refund policy")'),
     maxResults: z.number().int().min(1).max(100).optional().default(10),
   }),
+  outputSchema: z.object({
+    files: z.array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        mimeType: z.string().optional(),
+        modifiedTime: z.string().optional(),
+      })
+    ),
+  }),
   run: async (credentials, input) => {
     const drive = google.drive({ version: 'v3', auth: getAuth(credentials) });
-    const q = input.query.replace(/'/g, "\\'");
+    const q = input.query.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
     const { data } = await drive.files.list({
       q: `name contains '${q}' or fullText contains '${q}'`,
       pageSize: input.maxResults,

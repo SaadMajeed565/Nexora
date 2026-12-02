@@ -3,6 +3,15 @@
 // self-contained (its own SDK + zod + Node built-ins only) so the Builder
 // can copy individual tool files verbatim into a generated agent project.
 // This registry only requires the tool files in this same folder tree.
+//
+// At load, every module is validated (non-empty name/toolkit/description,
+// a run function, an explicitly boolean write flag, a zod-like input
+// schema, and — when declared — a zod-like outputSchema; plus duplicate
+// toolkit+name detection). ALL violations are collected and thrown as a
+// single error so a malformed tool fails platform boot here, never
+// silently inside a generated agent (Blocker 4). The outputSchema stays
+// OPTIONAL — most tools do not declare one yet — but every loaded tool
+// exposes `hasOutputSchema` (boolean) saying whether it does.
 const tools = [
   require('./gmail/search-emails'),
   require('./gmail/read-email'),
@@ -658,6 +667,102 @@ const tools = [
   require('./google-maps/nearby-search'),
 ];
 
+// --- Registry validation (Blocker 4: the registry used to validate
+// nothing, so a malformed tool module shipped silently). --------------
+
+// A schema counts as zod-like when it offers the parse/safeParse pair
+// every zod schema has. Kept structural (no zod import here) so tool
+// files stay the only place zod is required.
+function isZodLike(schema) {
+  return (
+    !!schema &&
+    typeof schema === 'object' &&
+    typeof schema.parse === 'function' &&
+    typeof schema.safeParse === 'function'
+  );
+}
+
+// Validate one tool module; returns a list of problem strings ([] = ok).
+// `where` labels the module in messages when its own toolkit/name are
+// themselves the broken part.
+function validateToolModule(tool, where) {
+  // Prefer the tool's own toolkit/name as the label; `where` is the
+  // caller's fallback (e.g. its list position) for when those are the
+  // broken part.
+  const label =
+    tool && typeof tool.toolkit === 'string' && tool.toolkit && typeof tool.name === 'string' && tool.name
+      ? `${tool.toolkit}/${tool.name}`
+      : where || 'unknown tool';
+  if (!tool || typeof tool !== 'object') {
+    return [`${label}: tool module does not export an object`];
+  }
+  const problems = [];
+  if (typeof tool.name !== 'string' || !tool.name.trim()) {
+    problems.push(`${label}: "name" must be a non-empty string`);
+  }
+  if (typeof tool.toolkit !== 'string' || !tool.toolkit.trim()) {
+    problems.push(`${label}: "toolkit" must be a non-empty string`);
+  }
+  if (typeof tool.description !== 'string' || !tool.description.trim()) {
+    problems.push(`${label}: "description" must be a non-empty string`);
+  }
+  if (typeof tool.run !== 'function') {
+    problems.push(`${label}: "run" must be a function`);
+  }
+  if (typeof tool.write !== 'boolean') {
+    // Governance must never guess write-ness or default it away: the
+    // flag has to be declared explicitly as a boolean.
+    problems.push(`${label}: "write" must be declared explicitly as a boolean`);
+  }
+  if (!isZodLike(tool.input)) {
+    problems.push(`${label}: "input" must be a zod-like schema (with .parse/.safeParse)`);
+  }
+  // outputSchema is optional, but when a tool declares one it must be a
+  // real schema — a broken declaration is worse than none.
+  if (tool.outputSchema !== undefined && !isZodLike(tool.outputSchema)) {
+    problems.push(`${label}: "outputSchema" is declared but is not a zod-like schema (with .parse/.safeParse)`);
+  }
+  return problems;
+}
+
+// Validate a whole tool list: per-module contract + duplicate
+// toolkit+name detection. Returns every problem found ([] = clean).
+function validateRegistry(toolList) {
+  const problems = [];
+  const seen = new Set();
+  toolList.forEach((tool, index) => {
+    problems.push(...validateToolModule(tool, `tools[${index}]`));
+    if (tool && typeof tool === 'object') {
+      // Fall back to the list position when toolkit/name are unusable,
+      // so the duplicate report still points somewhere.
+      const key =
+        typeof tool.toolkit === 'string' && tool.toolkit && typeof tool.name === 'string' && tool.name
+          ? `${tool.toolkit}/${tool.name}`
+          : `tools[${index}]`;
+      if (seen.has(key)) problems.push(`${key}: duplicate tool registration`);
+      seen.add(key);
+    }
+  });
+  return problems;
+}
+
+// Expose, per tool, whether it declares an outputSchema. Done in place
+// so every consumer of `tools`/`getTool` sees the same flag.
+for (const tool of tools) {
+  if (tool && typeof tool === 'object') {
+    tool.hasOutputSchema = isZodLike(tool.outputSchema);
+  }
+}
+
+// Fail platform boot on any violation — one error listing them all.
+const registryProblems = validateRegistry(tools);
+if (registryProblems.length) {
+  throw new Error(
+    `Tool registry validation failed with ${registryProblems.length} problem(s):\n` +
+      registryProblems.map((p) => `  - ${p}`).join('\n')
+  );
+}
+
 // Toolkits, grouped from the flat tool list: [{ toolkit, tools }].
 const toolkits = [...new Set(tools.map((t) => t.toolkit))].map((toolkit) => ({
   toolkit,
@@ -669,4 +774,4 @@ function getTool(toolkit, name) {
   return tools.find((t) => t.toolkit === toolkit && t.name === name);
 }
 
-module.exports = { toolkits, tools, getTool };
+module.exports = { toolkits, tools, getTool, validateRegistry, validateToolModule };

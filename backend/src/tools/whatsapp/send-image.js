@@ -45,6 +45,9 @@ module.exports = {
     link: z.string().url('A public image URL is required'),
     caption: z.string().optional(),
   }),
+  outputSchema: z.object({
+    messageId: z.string().optional(),
+  }),
   run: async (credentials, input) => {
     const data = await waPost(credentials, { messaging_product: 'whatsapp', recipient_type: 'individual', to: input.to, type: 'image', image: { link: input.link, ...(input.caption ? { caption: input.caption } : {}) } });
     return { messageId: data.messages && data.messages[0] && data.messages[0].id };

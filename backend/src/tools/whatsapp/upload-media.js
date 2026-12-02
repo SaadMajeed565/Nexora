@@ -45,6 +45,9 @@ module.exports = {
     mimeType: z.string().min(1, 'A MIME type is required (e.g. image/jpeg)'),
     filename: z.string().optional(),
   }),
+  outputSchema: z.object({
+    mediaId: z.string(),
+  }),
   run: async (credentials, input) => {
     const { token, phoneNumberId } = getCredentials(credentials);
     const bytes = Buffer.from(input.dataBase64, 'base64');

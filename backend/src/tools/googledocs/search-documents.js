@@ -33,11 +33,23 @@ module.exports = {
     query: z.string().min(1, 'A search query is required'),
     maxResults: z.number().int().min(1).max(100).optional().default(10),
   }),
+  outputSchema: z.object({
+    documents: z.array(
+      z.object({
+        id: z.string(),
+        name: z.string(),
+        modifiedTime: z.string().optional(),
+      })
+    ),
+  }),
   run: async (credentials, input) => {
     const drive = google.drive({ version: 'v3', auth: getAuth(credentials) });
-    // Drive query language: a single quote inside a quoted value is escaped
-    // by doubling it.
-    const escaped = input.query.replace(/'/g, "''");
+    // Drive query language: escape backslashes first, then escape a
+    // single quote inside a quoted value with a backslash (the escaping
+    // Drive actually expects — same as googledrive/search-files; audit
+    // F43: this file used to double the quote instead, which Drive does
+    // not treat as an escape).
+    const escaped = input.query.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
     const { data } = await drive.files.list({
       q: `mimeType='${DOC_MIME}' and name contains '${escaped}'`,
       fields: 'files(id, name, modifiedTime)',

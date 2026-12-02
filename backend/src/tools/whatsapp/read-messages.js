@@ -16,6 +16,17 @@ module.exports = {
   input: z.object({
     payload: z.record(z.any()),
   }),
+  outputSchema: z.object({
+    messages: z.array(
+      z.object({
+        from: z.string().optional(),
+        messageId: z.string().optional(),
+        timestamp: z.string().optional(),
+        type: z.string().optional(),
+        text: z.string(),
+      })
+    ),
+  }),
   run: async (_credentials, input) => {
     // Guard the payload dereference: callers on the generated-agent runner
     // path invoke run() without zod parsing first, so a missing/malformed

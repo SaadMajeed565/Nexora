@@ -46,6 +46,9 @@ module.exports = {
     languageCode: z.string().min(2).optional().default('en_US'),
     bodyParameters: z.array(z.string()).optional(),
   }),
+  outputSchema: z.object({
+    messageId: z.string().optional(),
+  }),
   run: async (credentials, input) => {
     const components = input.bodyParameters && input.bodyParameters.length ? [{ type: 'body', parameters: input.bodyParameters.map((t) => ({ type: 'text', text: t })) }] : undefined;
     const data = await waPost(credentials, { messaging_product: 'whatsapp', recipient_type: 'individual', to: input.to, type: 'template', template: { name: input.templateName, language: { code: input.languageCode }, ...(components ? { components } : {}) } });

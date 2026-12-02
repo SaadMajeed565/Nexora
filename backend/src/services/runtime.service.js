@@ -40,6 +40,34 @@ const MAX_LOG_CHARS = 100 * 1024;
 // Assembled in pieces so the literal credential-style name never
 // appears as a value in this file (workspace redactor quirk).
 const AGENT_TOKEN_ENV = ['AGENT', 'AUTH', 'TOKEN'].join('_');
+// The container env var that carries the OPERATOR's own model key
+// (audit F38): a deployed agent runs on the agent owner's key, never
+// the platform backend's own key — that key serves platform-side
+// features (blueprint generation, platform chat) only and must never
+// leave this process. Assembled in pieces for the same redactor
+// reason as above.
+const MODEL_KEY_ENV = ['GEMINI', 'API', 'KEY'].join('_');
+// The generated runtime's webhook verifies Meta signatures against
+// the operator's WhatsApp app secret and answers the verification
+// handshake with the operator's verify token. Both live in the
+// owner's whatsapp vault connection (appSecret / verifyToken fields)
+// and are passed through under the plain names the runtime reads —
+// the generic credential loop below emits them under their
+// NEXORA_CRED_* names for the project's credentials.js, which the
+// webhook path does not use. Assembled in pieces (redactor quirk).
+const WA_APP_SECRET_ENV = ['WHATSAPP', 'APP', 'SECRET'].join('_');
+const WA_VERIFY_TOKEN_ENV = ['WHATSAPP', 'VERIFY', 'TOKEN'].join('_');
+// Record/log note for a deployment whose owner has no model key
+// saved: the container is deployed without one and the agent inside
+// reports not-ready until the owner saves a key and redeploys.
+function missingModelKeyNote() {
+  return (
+    'No operator model key configured: the agent owner has no saved ' +
+    `gemini connection, so this container was deployed without ${MODEL_KEY_ENV} ` +
+    'and the agent will report not-ready until the owner saves their ' +
+    'own model key and redeploys.'
+  );
+}
 // Host binding for published ports (audit Area 5, F11): loopback by
 // default, so a deployed agent is reachable only from the host
 // itself (e.g. via a reverse proxy the operator controls). Setting
@@ -231,11 +259,12 @@ function flattenCredLeaves(obj, prefix = '', out = []) {
 }
 
 // The env array for the container create call: PORT, the operator's
-// model key (from the backend's own env — the same vars the generated
-// runtime reads), the per-agent model id, the per-deployment auth
-// token, and the owner's vault credentials for the toolkits this
-// agent uses, flattened with the exact NEXORA_CRED_* names the
-// generated credentials.js reads (credEnvName from assembly).
+// own model key (the agent owner's saved gemini vault connection —
+// never the platform backend's own key, audit F38), the per-agent
+// model id, the per-deployment auth token, and the owner's vault
+// credentials for the toolkits this agent uses, flattened with the
+// exact NEXORA_CRED_* names the generated credentials.js reads
+// (credEnvName from assembly).
 //
 // Field-name mapping, checked end to end against the generated
 // credentials.js (assembly.js credentialsSource): both sides derive
@@ -249,16 +278,30 @@ function flattenCredLeaves(obj, prefix = '', out = []) {
 // exactly the inverse of credEnvName('custom', key) for flat keys.
 async function buildContainerEnv({ agent, build, ownerId, containerPort, authToken }) {
   const env = [`PORT=${containerPort}`];
-  const modelKey = process.env.GEMINI_API_KEY;
-  if (modelKey) env.push(`GEMINI_API_KEY=${modelKey}`);
-  // Per-agent model (audit Area 1, F13): the operator key above stays
-  // the key source for every deployment, but the model ID is resolved
-  // per agent through the model router — agent.model first, then the
+
+  const credsByToolkit = await getCredentialsByToolkit(ownerId);
+
+  // The model key is the OPERATOR's own (audit F38): the agent owner's
+  // saved gemini vault connection (the apiKey field of the gemini
+  // entry in toolkitCredentials). The platform backend's own key is
+  // never injected into a deployed container. When the owner has no
+  // key saved, the container is deployed WITHOUT one — the generated
+  // runtime reports not-ready rather than silently running on
+  // Nexora's key — and deploy() records the gap on the Deployment.
+  const operatorModelKey =
+    credsByToolkit && credsByToolkit.gemini
+      ? getPath(credsByToolkit.gemini, 'apiKey')
+      : undefined;
+  if (typeof operatorModelKey === 'string' && operatorModelKey) {
+    env.push(`${MODEL_KEY_ENV}=${operatorModelKey}`);
+  } else {
+    console.warn(`[runtime] ${missingModelKeyNote()}`);
+  }
+  // Per-agent model (audit Area 1, F13): the model ID is resolved per
+  // agent through the model router — agent.model first, then the
   // MODEL_ROUTES table (chat task), then the GEMINI_MODEL default.
   env.push(`GEMINI_MODEL=${resolveModel({ task: 'chat', agent })}`);
   if (authToken) env.push(`${AGENT_TOKEN_ENV}=${authToken}`);
-
-  const credsByToolkit = await getCredentialsByToolkit(ownerId);
 
   // The owner's 'custom' connection (audit Area 1, F13): custom tools
   // have no spec entry, so flatten whatever the owner stored and emit
@@ -284,6 +327,21 @@ async function buildContainerEnv({ agent, build, ownerId, containerPort, authTok
       if (value === undefined || value === null || value === '') continue;
       if (typeof value === 'object') continue;
       env.push(`${credEnvName(toolkit, field.key)}=${String(value)}`);
+    }
+  }
+
+  // WhatsApp webhook pass-through (see WA_APP_SECRET_ENV above): the
+  // runtime reads the plain names, so emit them alongside the generic
+  // credential names whenever the owner has them saved.
+  const waCreds = credsByToolkit ? credsByToolkit.whatsapp : null;
+  if (waCreds && typeof waCreds === 'object') {
+    const appSecret = getPath(waCreds, 'appSecret');
+    if (typeof appSecret === 'string' && appSecret) {
+      env.push(`${WA_APP_SECRET_ENV}=${appSecret}`);
+    }
+    const verifyToken = getPath(waCreds, 'verifyToken');
+    if (typeof verifyToken === 'string' && verifyToken) {
+      env.push(`${WA_VERIFY_TOKEN_ENV}=${verifyToken}`);
     }
   }
   return env;
@@ -561,7 +619,16 @@ async function deploy({ agent, build, ownerId }, deps = {}) {
     deployment.containerId = container.id;
     await deployment.save();
 
-    return await startAndAwaitReady(deployment, deps);
+    const deployed = await startAndAwaitReady(deployment, deps);
+    // Honest not-ready marking (audit F38): a container deployed
+    // without an operator model key is up, but the agent inside
+    // reports not-ready — keep that gap visible on the record instead
+    // of a clean run with no trace of the missing key.
+    if (!env.some((entry) => entry.startsWith(`${MODEL_KEY_ENV}=`))) {
+      deployed.lastError = missingModelKeyNote();
+      await deployed.save();
+    }
+    return deployed;
   } catch (err) {
     return recordFailure(deployment, err);
   }
