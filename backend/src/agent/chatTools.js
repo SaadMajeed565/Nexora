@@ -21,7 +21,7 @@
 //       (schedule, http, webhook, pdf, ollama) — those always run.
 // A platform with no resolvable credentials is simply not offered.
 //
-// The catalog is loaded defensively: it eagerly requires all 643 tool
+// The catalog is loaded defensively: it eagerly requires all 652 tool
 // files, so one missing optional package (e.g. nodemailer not yet
 // installed) must never take the whole server down — chat simply runs
 // talk-only and the log says why, until `npm install` fixes it.

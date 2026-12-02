@@ -38,12 +38,13 @@ module.exports = {
     const parts = input.expression.trim().split(/\s+/);
     const fields = {};
     const phrases = [];
-    if (parts.length === 5) {
-      FIELD_NAMES.forEach((name, i) => {
-        fields[name] = parts[i];
-        phrases.push(describeField(name, parts[i]));
-      });
-    }
+    // cron-parser also accepts 6-field expressions with a leading
+    // seconds field; describe those fields instead of dropping them.
+    const names = parts.length === 6 ? ['second', ...FIELD_NAMES] : parts.length === 5 ? FIELD_NAMES : [];
+    names.forEach((name, i) => {
+      fields[name] = parts[i];
+      phrases.push(describeField(name, parts[i]));
+    });
     return {
       valid: true,
       expression: input.expression,

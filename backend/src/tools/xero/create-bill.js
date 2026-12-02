@@ -33,10 +33,11 @@ module.exports = {
     contactId: z.string().min(1, 'A contact ID is required'),
         amount: z.number().positive('Amount must be positive'),
         description: z.string().min(1, 'A description is required'),
+        accountCode: z.string().min(1, 'An account code is required (chart-of-accounts code for the line, e.g. 400)'),
   }),
   run: async (credentials, input) => {
     const { accessToken, tenantId, base } = getCredentials(credentials);
-    const res = await fetch(`${base}/Invoices`, { method: 'POST', headers: xeroHeaders(accessToken, tenantId), body: JSON.stringify({ Invoices: [{ Type: 'ACCPAY', Contact: { ContactID: input.contactId }, LineItems: [{ Description: input.description, Quantity: 1, UnitAmount: input.amount }] }] }), });
+    const res = await fetch(`${base}/Invoices`, { method: 'POST', headers: xeroHeaders(accessToken, tenantId), body: JSON.stringify({ Invoices: [{ Type: 'ACCPAY', Contact: { ContactID: input.contactId }, LineItems: [{ Description: input.description, Quantity: 1, UnitAmount: input.amount, AccountCode: input.accountCode }] }] }), });
     const data = await res.json().catch(() => null);
     if (!res.ok) throw xeroError('create bill', res, data);
     const inv = (data.Invoices && data.Invoices[0]) || {};

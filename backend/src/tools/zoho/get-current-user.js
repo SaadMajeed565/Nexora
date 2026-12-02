@@ -24,7 +24,7 @@ module.exports = {
   run: async (credentials) => {
     const { accessToken, domain } = getCredentials(credentials);
     const base = `https://www.zohoapis.${domain}/crm/v2`;
-    const res = await fetch(`${base}/users?type=CurrentUser`, { headers: { Authorization: `Bearer ${accessToken}` }, });
+    const res = await fetch(`${base}/users?type=CurrentUser`, { headers: { Authorization: `Zoho-oauthtoken ${accessToken}` }, });
     const data = await res.json().catch(() => null);
     if (!res.ok) throw zohoError('get current user', res, data);
     const user = (data && data.users && data.users[0]) || {};

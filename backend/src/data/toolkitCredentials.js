@@ -5,6 +5,14 @@
 // and by the frontend to build connect forms.
 // secret=true renders as a password input and is never shown back.
 // Dotted keys (email toolkit) mean a nested object: 'smtp.host' -> { smtp: { host } }.
+//
+// Google OAuth toolkits: the refresh token is minted by the user with
+// their own Google OAuth client, so its help text names the scopes the
+// token must be created with (googleScopes.js is the authoritative list)
+// and carries the shared reconnect note.
+const { GOOGLE_SCOPES, RECONNECT_NOTE } = require('./googleScopes');
+const googleRefreshHelp = (toolkit) =>
+  `Create the refresh token with this toolkit's OAuth scopes (${GOOGLE_SCOPES[toolkit].join(', ')}). ${RECONNECT_NOTE}`;
 module.exports = {
   airtable: [
     { key: 'apiKey', label: 'API Key', secret: true, required: true, help: 'Personal access token' },
@@ -74,25 +82,25 @@ module.exports = {
   gmail: [
     { key: 'clientId', label: 'Client ID', secret: false, required: true },
     { key: 'clientSecret', label: 'Client Secret', secret: true, required: true },
-    { key: 'refreshToken', label: 'Refresh Token', secret: true, required: true },
+    { key: 'refreshToken', label: 'Refresh Token', secret: true, required: true, help: googleRefreshHelp('gmail') },
     { key: 'accessToken', label: 'Access Token', secret: true, required: false, help: 'Optional — a refresh token is preferred; an access token alone works until it expires' },
   ],
   'google-analytics': [
     { key: 'clientId', label: 'Client ID', secret: false, required: true },
     { key: 'clientSecret', label: 'Client Secret', secret: true, required: true },
-    { key: 'refreshToken', label: 'Refresh Token', secret: true, required: true },
+    { key: 'refreshToken', label: 'Refresh Token', secret: true, required: true, help: googleRefreshHelp('google-analytics') },
     { key: 'accessToken', label: 'Access Token', secret: true, required: false, help: 'Optional — a refresh token is preferred; an access token alone works until it expires' },
   ],
   'google-calendar': [
     { key: 'clientId', label: 'Client ID', secret: false, required: true },
     { key: 'clientSecret', label: 'Client Secret', secret: true, required: true },
-    { key: 'refreshToken', label: 'Refresh Token', secret: true, required: true },
+    { key: 'refreshToken', label: 'Refresh Token', secret: true, required: true, help: googleRefreshHelp('google-calendar') },
     { key: 'accessToken', label: 'Access Token', secret: true, required: false, help: 'Optional — a refresh token is preferred; an access token alone works until it expires' },
   ],
   'google-forms': [
     { key: 'clientId', label: 'Client ID', secret: false, required: true },
     { key: 'clientSecret', label: 'Client Secret', secret: true, required: true },
-    { key: 'refreshToken', label: 'Refresh Token', secret: true, required: true },
+    { key: 'refreshToken', label: 'Refresh Token', secret: true, required: true, help: googleRefreshHelp('google-forms') },
     { key: 'accessToken', label: 'Access Token', secret: true, required: false, help: 'Optional — a refresh token is preferred; an access token alone works until it expires' },
   ],
   'google-maps': [
@@ -101,19 +109,19 @@ module.exports = {
   'google-sheets': [
     { key: 'clientId', label: 'Client ID', secret: false, required: true },
     { key: 'clientSecret', label: 'Client Secret', secret: true, required: true },
-    { key: 'refreshToken', label: 'Refresh Token', secret: true, required: true },
+    { key: 'refreshToken', label: 'Refresh Token', secret: true, required: true, help: googleRefreshHelp('google-sheets') },
     { key: 'accessToken', label: 'Access Token', secret: true, required: false, help: 'Optional — a refresh token is preferred; an access token alone works until it expires' },
   ],
   googledocs: [
     { key: 'clientId', label: 'Client ID', secret: false, required: true },
     { key: 'clientSecret', label: 'Client Secret', secret: true, required: true },
-    { key: 'refreshToken', label: 'Refresh Token', secret: true, required: true },
+    { key: 'refreshToken', label: 'Refresh Token', secret: true, required: true, help: googleRefreshHelp('googledocs') },
     { key: 'accessToken', label: 'Access Token', secret: true, required: false, help: 'Optional — a refresh token is preferred; an access token alone works until it expires' },
   ],
   googledrive: [
     { key: 'clientId', label: 'Client ID', secret: false, required: true },
     { key: 'clientSecret', label: 'Client Secret', secret: true, required: true },
-    { key: 'refreshToken', label: 'Refresh Token', secret: true, required: true },
+    { key: 'refreshToken', label: 'Refresh Token', secret: true, required: true, help: googleRefreshHelp('googledrive') },
     { key: 'accessToken', label: 'Access Token', secret: true, required: false, help: 'Optional — a refresh token is preferred; an access token alone works until it expires' },
   ],
   http: [],
@@ -262,7 +270,7 @@ module.exports = {
   youtube: [
     { key: 'clientId', label: 'Client ID', secret: false, required: true },
     { key: 'clientSecret', label: 'Client Secret', secret: true, required: true },
-    { key: 'refreshToken', label: 'Refresh Token', secret: true, required: true },
+    { key: 'refreshToken', label: 'Refresh Token', secret: true, required: true, help: googleRefreshHelp('youtube') },
     { key: 'accessToken', label: 'Access Token', secret: true, required: false, help: 'Optional — a refresh token is preferred; an access token alone works until it expires' },
   ],
   zendesk: [

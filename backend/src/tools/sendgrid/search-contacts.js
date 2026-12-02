@@ -38,7 +38,7 @@ module.exports = {
     email: z.string().email('A valid email is required'),
   }),
   run: async (credentials, input) => {
-    const res = await sgFetch(credentials, '/marketing/contacts/search', { method: 'POST', body: JSON.stringify({ query: `email = '${input.email.replace(/'/g, '')}'` }) });
+    const res = await sgFetch(credentials, '/marketing/contacts/search', { method: 'POST', body: JSON.stringify({ query: `email = '${input.email.toLowerCase().replace(/'/g, '')}'` }) });
     const data = await res.json().catch(() => null);
     if (!res.ok) throw sgError(res, data);
     const contacts = ((data && data.result) || []).map((c) => ({ id: c.id, email: c.email, firstName: c.first_name || null, lastName: c.last_name || null }));

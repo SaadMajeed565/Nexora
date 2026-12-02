@@ -19,7 +19,7 @@ module.exports = {
   description: 'Creates a price for a Stripe product.',
   input: z.object({
     productId: z.string().min(1, 'A product ID is required'),
-        amount: z.number().int().min(1, 'Amount (in the smallest currency unit, e.g. cents) must be at least 1'),
+        amount: z.number().int().min(0, 'Amount (in the smallest currency unit, e.g. cents) must be 0 or more'),
         currency: z.string().min(1).optional().default('usd'),
         interval: z.enum(['month', 'year', 'week', 'day']).optional(),
   }),

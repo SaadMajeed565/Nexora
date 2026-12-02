@@ -34,6 +34,15 @@ module.exports = {
     emailAddress: z.string().email().optional(),
     domain: z.string().optional(),
     sendNotificationEmail: z.boolean().optional().default(false),
+  }).superRefine((v, ctx) => {
+    // Drive API: the grantee identifier is required based on type —
+    // emailAddress for user/group, domain for domain.
+    if ((v.type === 'user' || v.type === 'group') && !v.emailAddress) {
+      ctx.addIssue({ code: 'custom', path: ['emailAddress'], message: 'An email address is required when type is user or group' });
+    }
+    if (v.type === 'domain' && !v.domain) {
+      ctx.addIssue({ code: 'custom', path: ['domain'], message: 'A domain is required when type is domain' });
+    }
   }),
   run: async (credentials, input) => {
     const drive = google.drive({ version: 'v3', auth: getAuth(credentials) });

@@ -32,7 +32,7 @@ module.exports = {
     const res = await fetch(
       `${base}/${encodeURIComponent(input.module)}/search?criteria=${encodeURIComponent(input.criteria)}`,
       {
-        headers: { Authorization: `Bearer ${accessToken}` },
+        headers: { Authorization: `Zoho-oauthtoken ${accessToken}` },
       }
     );
     const data = await res.json().catch(() => null);

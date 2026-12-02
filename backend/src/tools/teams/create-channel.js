@@ -52,7 +52,7 @@ module.exports = {
     description: z.string().optional(),
   }),
   run: async (credentials, input) => {
-    const res = await graphFetch(credentials, `/teams/${input.teamId}/channels`, { method: 'POST', body: JSON.stringify({ displayName: input.displayName, ...(input.description ? { description: input.description } : {}) }) });
+    const res = await graphFetch(credentials, `/teams/${input.teamId}/channels`, { method: 'POST', body: JSON.stringify({ displayName: input.displayName, membershipType: 'standard', ...(input.description ? { description: input.description } : {}) }) });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(`teams: create channel failed (${res.status}): ${(data.error && data.error.message) || 'unknown error'}`);
     return { channelId: data.id, name: data.displayName, teamId: input.teamId };

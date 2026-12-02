@@ -30,7 +30,7 @@ module.exports = {
     const { accessToken, domain } = getCredentials(credentials);
     const base = `https://www.zohoapis.${domain}/crm/v2`;
     const res = await fetch(`${base}/${encodeURIComponent(input.module)}?per_page=${input.limit}`, {
-      headers: { Authorization: `Bearer ${accessToken}` },
+      headers: { Authorization: `Zoho-oauthtoken ${accessToken}` },
     });
     const data = await res.json().catch(() => null);
     if (!res.ok) {

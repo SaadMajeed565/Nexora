@@ -18,13 +18,28 @@
 //         text while recording every prompt it receives;
 //     (b) dummy credentials for every toolkit the project carries
 //         (derived from the project's own .env.example); and
-//     (c) a fetch interception at the network edge — a preload script
-//         (NODE_OPTIONS=--require) that wraps globalThis.fetch, records
-//         every outgoing request (url, method, parsed body) to a log
-//         file, and answers vendor hosts with canned success JSON. As a
-//         fallback for runtime bases that do not honour GEMINI_BASE_URL
-//         yet, the preload also answers generativelanguage.googleapis.com
-//         with the same stub-model response shape.
+//     (c) network-edge interception — a preload script
+//         (NODE_OPTIONS=--require) that wraps globalThis.fetch AND
+//         Node's http/https request layer, recording every outgoing
+//         request (url, method, parsed body) to a log file and
+//         answering vendor hosts with canned success JSON. The fetch
+//         wrapper alone is not enough: SDK clients that never touch
+//         globalThis.fetch (googleapis via gaxios/node-fetch, axios,
+//         Stripe/AWS-style SDKs, raw https) escape it, and their calls
+//         — above all the Google OAuth token exchange — would reach
+//         the REAL vendor with the dummy credentials and die there
+//         (Google answers "invalid_client"), failing the build for a
+//         Tester-environment reason. So the preload also wraps
+//         http.request/https.request (+ .get): every non-localhost
+//         request is redirected to a vendor stub server the Tester
+//         runs (port passed as NEXORA_TEST_STUB_PORT), which records
+//         the call in the same log and answers with a shaped stub
+//         response (OAuth token endpoints get a stub token, Google
+//         service endpoints get parseable list/get payloads, every
+//         other host gets the canned vendor body). As a fallback for
+//         runtime bases that do not honour GEMINI_BASE_URL yet, the
+//         preload also answers generativelanguage.googleapis.com with
+//         the same stub-model response shape.
 //     Sample conversations are derived from the project's config: a
 //     WhatsApp-trigger agent is exercised through POST /webhook/whatsapp
 //     with a Meta-shaped payload (falling back to /chat when the project
@@ -307,7 +322,348 @@ globalThis.fetch = async function nexoraTestFetch(input, init) {
   }
   return cannedVendorResponse();
 };
+// ---- Transport-layer interception (http/https request layer) -------
+// SDK clients that never touch globalThis.fetch (googleapis via
+// gaxios/node-fetch, axios, Stripe/AWS-style SDKs, raw https) go
+// through Node's http/https request layer instead. Wrap it: every
+// non-localhost request is redirected to the Tester's vendor stub
+// server (port in NEXORA_TEST_STUB_PORT) with the original URL in the
+// x-nexora-stub-url header; the stub server records the call in the
+// same fetch log and answers with a shaped stub response. Localhost
+// traffic (the stub model) passes through untouched. Without this,
+// the Google OAuth token exchange escapes to the real
+// oauth2.googleapis.com with the dummy test credentials and Google's
+// "invalid_client" answer kills the tool step before any service
+// call is made or recorded.
+const httpModule = require('http');
+const httpsModule = require('https');
+const originalHttpRequest = httpModule.request;
+const originalHttpsRequest = httpsModule.request;
+const STUB_PORT = process.env.NEXORA_TEST_STUB_PORT;
+function isLocalHostname(host) {
+  return !host || host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]';
+}
+function requestTarget(args, defaultProtocol) {
+  let url = null;
+  let options = {};
+  let callback = null;
+  for (const arg of args) {
+    if (typeof arg === 'string' || arg instanceof URL) url = String(arg);
+    else if (typeof arg === 'function') callback = arg;
+    else if (arg && typeof arg === 'object') options = arg;
+  }
+  let full = null;
+  if (url) {
+    try { full = new URL(url).toString(); } catch (e) { full = null; }
+  }
+  if (!full && options.href) full = String(options.href);
+  if (!full) {
+    const protocol = options.protocol || defaultProtocol;
+    const host = options.hostname || options.host || 'localhost';
+    const port = options.port ? ':' + options.port : '';
+    const pth = options.path || ((options.pathname || '/') + (options.search || ''));
+    full = protocol + '//' + host + port + pth;
+  }
+  let hostname = '';
+  try { hostname = new URL(full).hostname; } catch (e) {}
+  return {
+    full,
+    hostname,
+    method: String(options.method || 'GET').toUpperCase(),
+    headers: options.headers || {},
+    callback,
+  };
+}
+function wrapTransportRequest(original, defaultProtocol) {
+  return function nexoraStubRequest() {
+    const args = Array.prototype.slice.call(arguments);
+    if (!STUB_PORT) return original.apply(this, args);
+    let target = null;
+    try { target = requestTarget(args, defaultProtocol); } catch (e) { target = null; }
+    if (!target || !target.full || isLocalHostname(target.hostname)) {
+      return original.apply(this, args);
+    }
+    const headers = {};
+    if (Array.isArray(target.headers)) {
+      for (let i = 0; i + 1 < target.headers.length; i += 2) headers[target.headers[i]] = target.headers[i + 1];
+    } else {
+      for (const k of Object.keys(target.headers)) headers[k] = target.headers[k];
+    }
+    headers['x-nexora-stub-url'] = target.full;
+    headers['host'] = '127.0.0.1:' + STUB_PORT;
+    return originalHttpRequest(
+      {
+        hostname: '127.0.0.1',
+        port: Number(STUB_PORT),
+        path: '/',
+        method: target.method,
+        headers,
+      },
+      target.callback || undefined
+    );
+  };
+}
+httpModule.request = wrapTransportRequest(originalHttpRequest, 'http:');
+httpsModule.request = wrapTransportRequest(originalHttpsRequest, 'https:');
+httpModule.get = function () {
+  const req = httpModule.request.apply(null, arguments);
+  req.end();
+  return req;
+};
+httpsModule.get = function () {
+  const req = httpsModule.request.apply(null, arguments);
+  req.end();
+  return req;
+};
 `;
+
+// ---------------------------------------------------------------------------
+// Vendor stub server: the parent-side half of the transport-layer
+// interception. The behavioural child redirects every non-localhost
+// http/https request here (see the preload above); this server records
+// each call into the SAME fetch log the fetch wrapper writes — same
+// shape ({ url, method, body, rawBody }) — and answers with a stub
+// payload shaped for the vendor being called:
+//   - OAuth token endpoints get a plausible stub token, so
+//     google-auth-library's refresh exchange succeeds against the
+//     dummy credentials instead of dying at the real Google endpoint;
+//   - Google service endpoints (Drive/Docs/Gmail/Calendar/Sheets/
+//     YouTube under *.googleapis.com) get parseable list/get payloads;
+//   - every other host gets the canned vendor body the fetch path
+//     already uses.
+// ---------------------------------------------------------------------------
+function cannedVendorBody() {
+  return {
+    ok: true,
+    id: 'stub-vendor-id',
+    ts: '1700000000.000100',
+    channel: 'C-stub-channel',
+    messages: [{ id: 'wamid.stub-1' }],
+    messageId: 'wamid.stub-1',
+    status: 200,
+    results: [],
+    data: {},
+  };
+}
+
+const STUB_ACCESS_TOKEN = 'nexora-stub-access-token';
+const STUB_GOOGLE_FILE = {
+  id: 'stub-file-1',
+  name: 'Stub Document',
+  mimeType: 'application/vnd.google-apps.document',
+  modifiedTime: '2024-01-01T00:00:00.000Z',
+  webViewLink: 'https://docs.google.com/document/d/stub-file-1',
+};
+
+function googleStubBodyFor(u, method) {
+  const p = u.pathname;
+  // Drive v3.
+  if (p.includes('/drive/v3/files')) {
+    if (method === 'GET' && /\/drive\/v3\/files\/?$/.test(p)) {
+      return { kind: 'drive#fileList', incompleteSearch: false, files: [STUB_GOOGLE_FILE] };
+    }
+    return STUB_GOOGLE_FILE; // get/create/update return the file resource
+  }
+  if (p.includes('/drive/v3/')) {
+    return { ...cannedVendorBody(), files: [STUB_GOOGLE_FILE] };
+  }
+  // Docs v1.
+  if (p.includes('/v1/documents')) {
+    if (method === 'GET') {
+      return {
+        documentId: 'stub-file-1',
+        title: 'Stub Document',
+        body: { content: [] },
+        documentStyle: {},
+      };
+    }
+    return { documentId: 'stub-file-1', replies: [] }; // documents.batchUpdate
+  }
+  // Gmail v1.
+  if (p.includes('/gmail/v1/')) {
+    if (method === 'GET' && /\/messages\/?$/.test(p)) {
+      return { messages: [{ id: 'stub-msg-1', threadId: 'stub-thread-1' }], resultSizeEstimate: 1 };
+    }
+    if (method === 'GET' && /\/messages\/[^/]+$/.test(p)) {
+      return {
+        id: 'stub-msg-1',
+        threadId: 'stub-thread-1',
+        labelIds: ['INBOX'],
+        snippet: 'Stub message',
+        payload: {
+          mimeType: 'text/plain',
+          headers: [
+            { name: 'Subject', value: 'Stub subject' },
+            { name: 'From', value: 'stub@example.com' },
+          ],
+          body: { data: '' },
+          parts: [],
+        },
+      };
+    }
+    if (method === 'GET' && /\/threads\/?$/.test(p)) {
+      return { threads: [{ id: 'stub-thread-1', snippet: 'Stub message' }], resultSizeEstimate: 1 };
+    }
+    if (method === 'GET' && p.includes('/labels')) {
+      return { labels: [{ id: 'INBOX', name: 'INBOX', type: 'system' }] };
+    }
+    return { id: 'stub-msg-1', threadId: 'stub-thread-1' };
+  }
+  // Calendar v3.
+  if (p.includes('/calendar/v3/')) {
+    const stubEvent = {
+      id: 'stub-event-1',
+      summary: 'Stub Event',
+      status: 'confirmed',
+      start: { dateTime: '2024-01-01T10:00:00Z' },
+      end: { dateTime: '2024-01-01T11:00:00Z' },
+      htmlLink: 'https://calendar.google.com/stub-event-1',
+    };
+    if (method === 'GET' && /\/events\/?$/.test(p)) {
+      return { kind: 'calendar#events', items: [stubEvent] };
+    }
+    if (method === 'GET' && p.includes('calendarList')) {
+      return {
+        kind: 'calendar#calendarList',
+        items: [{ id: 'primary', summary: 'Stub Calendar', primary: true }],
+      };
+    }
+    return stubEvent;
+  }
+  // Sheets v4.
+  if (p.includes('/v4/spreadsheets/')) {
+    if (p.includes('/values')) {
+      if (method === 'GET') {
+        return { range: 'Sheet1!A1:Z100', majorDimension: 'ROWS', values: [['stub', 'row']] };
+      }
+      return {
+        spreadsheetId: 'stub-sheet-1',
+        updatedRange: 'Sheet1!A1',
+        updatedRows: 1,
+        updatedCells: 1,
+      };
+    }
+    if (method === 'GET') {
+      return {
+        spreadsheetId: 'stub-sheet-1',
+        properties: { title: 'Stub Spreadsheet' },
+        sheets: [{ properties: { sheetId: 0, title: 'Sheet1' } }],
+      };
+    }
+    return { spreadsheetId: 'stub-sheet-1', replies: [] };
+  }
+  // YouTube v3.
+  if (p.includes('/youtube/v3/')) {
+    const item = {
+      kind: 'youtube#searchResult',
+      id: { kind: 'youtube#video', videoId: 'stub-video-1' },
+      snippet: {
+        title: 'Stub Video',
+        description: 'Stub description',
+        channelId: 'stub-channel-1',
+        channelTitle: 'Stub Channel',
+        publishedAt: '2024-01-01T00:00:00Z',
+      },
+    };
+    if (method === 'GET') {
+      return {
+        kind: 'youtube#searchListResponse',
+        items: [item],
+        pageInfo: { totalResults: 1, resultsPerPage: 1 },
+      };
+    }
+    return item;
+  }
+  // Generic googleapis fallback: canned body plus the common list
+  // shapes, so an unlisted Google tool still parses something sane.
+  return {
+    ...cannedVendorBody(),
+    files: [STUB_GOOGLE_FILE],
+    items: [],
+    messages: [{ id: 'stub-msg-1', threadId: 'stub-thread-1' }],
+  };
+}
+
+function vendorStubBodyFor(urlString, method) {
+  let u;
+  try {
+    u = new URL(urlString);
+  } catch (e) {
+    return cannedVendorBody();
+  }
+  const host = u.hostname;
+  const p = u.pathname;
+  // OAuth token endpoints (Google's, plus the generic OAuth shapes):
+  // the auth libraries exchange the (dummy) refresh token here before
+  // any service call — answer with a plausible stub token.
+  if (
+    host === 'oauth2.googleapis.com' ||
+    host === 'sts.googleapis.com' ||
+    (host === 'accounts.google.com' && p.includes('token')) ||
+    p.endsWith('/oauth2/token') ||
+    p.endsWith('/oauth/token')
+  ) {
+    return {
+      access_token: STUB_ACCESS_TOKEN,
+      token_type: 'Bearer',
+      expires_in: 3600,
+      refresh_token: 'nexora-stub-refresh-token',
+      scope:
+        'https://www.googleapis.com/auth/drive https://www.googleapis.com/auth/documents https://www.googleapis.com/auth/gmail.modify https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/youtube.readonly',
+    };
+  }
+  if (host === 'generativelanguage.googleapis.com') {
+    return geminiResponseJson(STUB_COMPOSED_TEXT);
+  }
+  if (host.endsWith('googleapis.com')) {
+    return googleStubBodyFor(u, method);
+  }
+  return cannedVendorBody();
+}
+
+function startVendorStub(fetchLogPath) {
+  const server = http.createServer((req, res) => {
+    const chunks = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const rawBody = Buffer.concat(chunks).toString('utf8');
+      const originalUrl = req.headers['x-nexora-stub-url'] || '';
+      let parsedBody = null;
+      if (rawBody) {
+        try {
+          parsedBody = JSON.parse(rawBody);
+        } catch (e) {
+          parsedBody = rawBody;
+        }
+      }
+      if (fetchLogPath && originalUrl) {
+        try {
+          fs.appendFileSync(
+            fetchLogPath,
+            JSON.stringify({
+              url: originalUrl,
+              method: req.method,
+              body: parsedBody,
+              rawBody: rawBody ? rawBody.slice(0, 8000) : null,
+              via: 'transport',
+            }) + '\n'
+          );
+        } catch (e) {
+          /* recording must never break the stub answer */
+        }
+      }
+      const body = vendorStubBodyFor(originalUrl, req.method);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(body));
+    });
+  });
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      resolve({ server, port: server.address().port });
+    });
+  });
+}
 
 // ---------------------------------------------------------------------------
 // Preliminary-smoke fetch bound, injected into the smoke child via
@@ -452,6 +808,16 @@ function metaWhatsAppPayload(message, idSuffix) {
   };
 }
 
+// Vendor authentication rejections (OAuth error codes and friends).
+// When one of these shows up as a behavioural step error, the call
+// reached a real vendor with the Tester's dummy credentials — see the
+// classification in runBehaviouralStage.
+const VENDOR_AUTH_REJECTION =
+  /invalid_client|invalid_grant|unauthorized_client|invalid credentials|authentication failed|\b401\b/i;
+function isVendorAuthRejection(detail) {
+  return VENDOR_AUTH_REJECTION.test(String(detail || ''));
+}
+
 async function runBehaviouralStage({ projectDir, config, log, fail }) {
   const evidence = {
     ran: true,
@@ -486,6 +852,9 @@ async function runBehaviouralStage({ projectDir, config, log, fail }) {
   const preloadPath = path.join(scratch, 'fetch-intercept.js');
   const fetchLogPath = path.join(scratch, 'fetch-log.jsonl');
   fs.writeFileSync(preloadPath, FETCH_PRELOAD_SOURCE);
+  // Vendor stub server: receives the child's redirected http/https
+  // (SDK-transport) calls and records them into fetchLogPath.
+  const vendorStub = await startVendorStub(fetchLogPath);
 
   const port = await getFreePort();
   const env = {
@@ -495,6 +864,7 @@ async function runBehaviouralStage({ projectDir, config, log, fail }) {
     GEMINI_API_KEY: 'tester-stub-model-key',
     GEMINI_BASE_URL: `http://127.0.0.1:${stub.port}/v1beta`,
     NEXORA_TEST_FETCH_LOG: fetchLogPath,
+    NEXORA_TEST_STUB_PORT: String(vendorStub.port),
     NODE_OPTIONS: [process.env.NODE_OPTIONS, `--require ${preloadPath}`]
       .filter(Boolean)
       .join(' '),
@@ -604,9 +974,21 @@ async function runBehaviouralStage({ projectDir, config, log, fail }) {
       for (const step of convo.steps) {
         const detail = String((step && step.detail) || '');
         if (/error/i.test(detail) || /skipped/i.test(detail)) {
-          failB(
-            `Behavioural: step "${step.name}" (${step.id}) reported "${detail}" during sample conversation ${i + 1}.`
-          );
+          if (isVendorAuthRejection(detail)) {
+            // A vendor auth rejection under the Tester's dummy
+            // credentials means a vendor call escaped the stub
+            // environment and reached the real vendor — the suspect
+            // is the Tester's stub environment, not the generated
+            // code, and no Builder repair round can fix it. Say so,
+            // instead of presenting it as a generated-code defect.
+            failB(
+              `Behavioural: step "${step.name}" (${step.id}) reported "${detail}" during sample conversation ${i + 1} — a vendor authentication rejection. The behavioural stage runs every tool on dummy test credentials behind stubbed vendor responses, so this points at the Tester's stub environment, not at the generated code.`
+            );
+          } else {
+            failB(
+              `Behavioural: step "${step.name}" (${step.id}) reported "${detail}" during sample conversation ${i + 1}.`
+            );
+          }
         }
       }
       if (typeof convo.reply === 'string') {
@@ -663,12 +1045,21 @@ async function runBehaviouralStage({ projectDir, config, log, fail }) {
         })
         .map((c) => extractGeminiText(c.body || {})),
     ];
+    // Infrastructure calls are recorded as evidence but are not tool
+    // calls: the model host, and OAuth token endpoints (an auth
+    // exchange alone does not prove a workflow tool ran).
+    const INFRA_HOSTS = new Set([
+      'generativelanguage.googleapis.com',
+      'oauth2.googleapis.com',
+      'accounts.google.com',
+      'sts.googleapis.com',
+    ]);
     const toolCalls = fetchCalls.filter((c) => {
       let host = '';
       try {
         host = new URL(c.url).hostname;
       } catch (e) {}
-      return host !== 'generativelanguage.googleapis.com';
+      return !INFRA_HOSTS.has(host);
     });
 
     for (const call of toolCalls) {
@@ -828,6 +1219,7 @@ async function runBehaviouralStage({ projectDir, config, log, fail }) {
     await new Promise((r) => setTimeout(r, 300));
     if (child.exitCode === null) child.kill('SIGKILL');
     stub.server.close();
+    vendorStub.server.close();
     fs.rmSync(scratch, { recursive: true, force: true });
   }
 

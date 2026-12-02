@@ -24,7 +24,7 @@ module.exports = {
   input: z.object({
     title: z.string().min(1, 'A product title is required'),
     description: z.string().optional(),
-    status: z.enum(['active', 'draft']).optional().default('draft'),
+    status: z.enum(['active', 'draft', 'archived']).optional().default('draft'),
   }),
   run: async (credentials, input) => {
     const { shop, accessToken } = getCredentials(credentials);

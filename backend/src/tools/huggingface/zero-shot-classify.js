@@ -49,10 +49,18 @@ module.exports = {
         `huggingface: zero-shot classify failed (${res.status}): ${typeof data.error === 'string' ? data.error : 'unknown error'}`
       );
     }
-    const labels = (data.labels || []).map((label, i) => ({
-      label,
-      score: (data.scores || [])[i],
-    }));
+    // The Inference Providers API specification returns an array of
+    // { label, score } objects; the legacy Inference API returned a single
+    // { sequence, labels, scores } object. Accept both shapes.
+    let labels;
+    if (Array.isArray(data)) {
+      labels = data.map((l) => ({ label: l.label, score: l.score }));
+    } else {
+      labels = (data.labels || []).map((label, i) => ({
+        label,
+        score: (data.scores || [])[i],
+      }));
+    }
     return { labels, topLabel: labels[0] || null, model: input.model };
   },
 };

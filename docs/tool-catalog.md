@@ -35,7 +35,7 @@ write/read flag; a catalog-wide hygiene suite proves no tool file requires
 another tool file or reads process.env). Named exclusions with reasons are
 listed per toolkit in the Phase E coverage table in
 `~/workspace/nexora-review/NEXORA-FIX-REPORT.md`. New total: 65 toolkits,
-643 tools.
+652 tools.
 
 Each tool = one function the generated agent can call. The Builder (Module 4)
 picks tools from this catalog and generates the code that calls them. The
@@ -276,7 +276,7 @@ outside `backend/src/tools/`.
 
 Copying is per TOOL, not per toolkit: the Builder copies ONLY the tool files
 that agent actually uses — nothing extra. So the catalog is one file per tool
-(643 files), grouped in toolkit folders, e.g. backend/src/tools/gmail/ holds
+(652 files), grouped in toolkit folders, e.g. backend/src/tools/gmail/ holds
 search-emails.js, read-email.js, send-email.js. Each tool file exports one
 tool and must be self-contained. The prebuilt agents' tools are catalog tools
 too, so they get packaged the same way — e.g. the Customer Support agent uses
@@ -286,7 +286,7 @@ those three tool files, not the whole Gmail or Sheets set.
 ## Packaging into the generated agent
 
 Every tool file in `backend/src/tools/` is self-contained and copyable: one
-file per tool (643 files), grouped in toolkit folders, each only requiring its
+file per tool (652 files), grouped in toolkit folders, each only requiring its
 own npm package (googleapis, @slack/web-api, octokit, node-telegram-bot-api, mongodb,
 mysql2, pg, openai, @anthropic-ai/sdk, @google/generative-ai, stripe, nodemailer,
 imapflow, cron-parser), zod, and Node built-ins (fetch for the REST-API tools).No tool file requires any other
@@ -344,6 +344,33 @@ a Phase 2 runtime consideration, not an LLM tool.
 Serving external customers may require Google's app verification and possibly
 a security assessment. Check Google's current requirements before promising
 Gmail to customers. (Product note, not a code issue.)
+
+**Google OAuth scopes (required per toolkit).** Nexora has no in-app OAuth
+flow: the user mints a refresh token with their own Google OAuth client and
+pastes it into the connect form. A refresh token only carries the scopes it
+was created with, so it must be created with the scopes for its toolkit
+below or the tools fail with 403. The authoritative list lives in
+`backend/src/data/googleScopes.js` (`GOOGLE_SCOPES`, plus the combined
+`ALL_GOOGLE_SCOPES` for one token shared across Google toolkits) and is
+mirrored in each toolkit's refresh-token help text in the connect form.
+`google-maps` is not listed — it uses an API key, not OAuth.
+
+| Toolkit | Required scopes | Driven by |
+| --- | --- | --- |
+| gmail | `https://www.googleapis.com/auth/gmail.modify`, `https://mail.google.com/` | modify covers read/send/drafts/labels/trash; permanent delete (`users.messages.delete`, draft delete) requires full access `https://mail.google.com/` |
+| googledrive | `https://www.googleapis.com/auth/drive` | files list/get/create/update/delete/copy/export and permissions.create on arbitrary files (`drive.file` only reaches app-created files) |
+| google-sheets | `https://www.googleapis.com/auth/spreadsheets` | spreadsheets create/get/batchUpdate, values read/append/update/clear |
+| googledocs | `https://www.googleapis.com/auth/documents`, `https://www.googleapis.com/auth/drive` | documents create/get/batchUpdate; delete and search run through the Drive API (files.delete / files.list) |
+| google-calendar | `https://www.googleapis.com/auth/calendar` | events list/get/insert/patch/delete, calendarList, freebusy, and creating a secondary calendar |
+| google-forms | `https://www.googleapis.com/auth/forms.body`, `https://www.googleapis.com/auth/forms.responses.readonly`, `https://www.googleapis.com/auth/drive` | forms.create/get, responses list/get; create also creates the backing Drive file |
+| google-analytics | `https://www.googleapis.com/auth/analytics.readonly` | reporting only (runReport, runRealtimeReport, runPivotReport, batchRunReports, getMetadata) — no write tools |
+| youtube | `https://www.googleapis.com/auth/youtube`, `https://www.googleapis.com/auth/youtube.upload`, `https://www.googleapis.com/auth/youtube.force-ssl` | upload needs `youtube.upload`; comments and ratings need `youtube.force-ssl`; update/delete need `youtube` (also accepted via force-ssl) |
+
+**Reconnect note:** a refresh token created before the Phase E tool
+expansion must be regenerated once with these widened scopes, or the newer
+write tools will fail with 403. Existing connections do not gain scopes
+retroactively — regenerate the token in the OAuth client / Playground with
+the full set above and re-paste it into the connection.
 
 ## Mostly-used expansion (2026-12-01)
 
@@ -517,7 +544,7 @@ Gmail to customers. (Product note, not a code issue.)
 
 ## Count
 
-65 toolkits, 643 tools — the original 10 toolkits / 29 tools plus the
+65 toolkits, 652 tools — the original 10 toolkits / 29 tools plus the
 2026-11-27 expansion batch (25 toolkits, 59 tools) plus the 2026-12-01
 mostly-used batch (30 toolkits, 106 tools) plus the 2026-12-02 Phase E
 full-coverage batch (449 tools added inside the same 65 toolkits).

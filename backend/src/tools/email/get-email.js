@@ -37,7 +37,7 @@ module.exports = {
     try {
       const lock = await client.getMailboxLock(input.mailbox);
       try {
-        const msg = await client.fetchOne(String(input.uid), { envelope: true, source: true });
+        const msg = await client.fetchOne(String(input.uid), { envelope: true, source: true }, { uid: true });
         if (!msg) throw new Error(`email: no message with uid ${input.uid} in ${input.mailbox}`);
         const env = msg.envelope || {};
         return { uid: msg.uid, subject: env.subject || null, from: env.from && env.from[0] ? env.from[0].address || null : null, date: env.date ? new Date(env.date).toISOString() : null, source: msg.source ? msg.source.toString('utf8') : '' };

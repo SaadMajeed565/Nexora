@@ -56,14 +56,26 @@ module.exports = {
   }),
   run: async (credentials, input) => {
     const analyticsdata = google.analyticsdata({ version: 'v1beta', auth: getAuth(credentials) });
+    // Per the Data API pivot guide: every dimension must be listed in
+    // `dimensions`, and a dimension is only visible if it also appears in a
+    // Pivot's fieldNames. RunPivotReportRequest has no top-level `limit` —
+    // the row limit lives on the row Pivot, the column limit on the pivot
+    // Pivot. So build two pivots (rows = `dimensions`, columns =
+    // `pivotDimension`) and register the pivot dimension in `dimensions`.
+    const rowDimensions = input.dimensions.filter((name) => name !== input.pivotDimension);
+    const allDimensions = [...rowDimensions, input.pivotDimension];
+    const pivots = [];
+    if (rowDimensions.length > 0) {
+      pivots.push({ fieldNames: rowDimensions, limit: input.limit });
+    }
+    pivots.push({ fieldNames: [input.pivotDimension], limit: input.pivotLimit });
     const { data } = await analyticsdata.properties.runPivotReport({
       property: `properties/${input.propertyId}`,
       requestBody: {
         dateRanges: [{ startDate: input.startDate, endDate: input.endDate }],
-        dimensions: input.dimensions.map((name) => ({ name })),
+        dimensions: allDimensions.map((name) => ({ name })),
         metrics: input.metrics.map((name) => ({ name })),
-        pivots: [{ fieldNames: [input.pivotDimension], limit: input.pivotLimit }],
-        limit: input.limit,
+        pivots,
       },
     });
     const rows = mapRows(data);

@@ -64,15 +64,43 @@ function buildSystemPrompt(agent) {
   return lines.join('\n');
 }
 
-// --- Layered long-term memory (RAG over the conversation itself) ---
+// --- Layered long-term memory (STRONG RAG over the conversation itself) ---
 // The model sees the last RECENT_WINDOW messages verbatim; anything older
-// would fall out of view, so every message also carries an embedding and
-// the most similar earlier messages from the SAME conversation are pulled
-// back in as a labelled block. Memory is best-effort throughout: a failed
-// embedding or lookup returns null/[] and the chat runs on the recent
-// window alone, exactly as it did before this layer existed.
+// would fall out of view, so earlier messages from the SAME conversation
+// are pulled back in as a labelled block. Retrieval is HYBRID, because
+// pure cosine search failed in real use: a phone number stated early in a
+// long chat slid out of the window, its embedding did not rank it for the
+// later "what is my phone number?" question, and the agent denied knowing
+// it. Three signals now run over EVERY older message of the conversation
+// (never only the embedded ones):
+//   1. EXACT match — salient terms extracted from the user's latest
+//      message (digit sequences of 5+ digits as typed with +, spaces or
+//      dashes; quoted strings; ID-like mixed alphanumeric tokens such as
+//      ZX-4815). A stored message containing one is retrieved even with a
+//      missing embedding or a poor cosine score, and ranks first.
+//   2. LEXICAL word overlap — content-word containment between the latest
+//      message and the stored message ("phone number" in the question
+//      matches "my phone number is ..." in the stored message even when
+//      the embeddings are useless). This is the signal that rescues the
+//      buried-number case, where the question carries no digits at all.
+//   3. SEMANTIC cosine similarity against the stored embedding, where one
+//      exists.
+// FULL-SCAN FALLBACK: when the semantic signal is weak — no query
+// embedding, no embedded older messages, or a best cosine below
+// SEMANTIC_WEAK_THRESHOLD — the exact/lexical pass still runs over the
+// whole older conversation (it always does), and embedded messages whose
+// only signal is a non-positive cosine no longer fill slots: in that
+// regime they are noise, and injecting noise is what made the agent
+// confabulate. Memory is best-effort throughout: any failure inside
+// retrieval degrades to the recent window alone and never breaks the
+// chat, exactly as before this layer existed.
 const RECENT_WINDOW = 10;
-const MEMORY_TOP_K = 4;
+const MEMORY_TOP_K = 8;
+// Best-cosine below this = the semantic signal is not trusted on its own
+// (see the fallback note above). 0.5 is a mid-scale cosine for the
+// embedding models in use: topical matches normally score well above it,
+// while unrelated text clusters near or below it.
+const SEMANTIC_WEAK_THRESHOLD = 0.5;
 
 // text-embedding-004 is the first choice, but some keys reject it (not
 // found for embedContent) — the first rejection flips the process to
@@ -120,29 +148,209 @@ function cosineSimilarity(a, b) {
   return dot / (Math.sqrt(normA) * Math.sqrt(normB));
 }
 
-// Score one conversation's messages OLDER than the recent window against
-// the new message's embedding; return the top MEMORY_TOP_K in
-// chronological order. Messages without embeddings (older records, or a
-// failed embedding call) are skipped. Retrieval never crosses
-// conversations: the caller passes only this conversation's messages.
+// --- Hybrid retrieval helpers ---
+
+// Common words carry no retrieval signal; dropping them keeps the
+// lexical score about content ("phone", "number", "order", "code").
+const LEXICAL_STOPWORDS = new Set([
+  'a', 'an', 'the', 'is', 'are', 'was', 'were', 'be', 'been', 'am',
+  'what', 'which', 'who', 'whom', 'whose', 'when', 'where', 'why', 'how',
+  'i', 'me', 'my', 'we', 'our', 'you', 'your', 'he', 'she', 'it', 'its',
+  'they', 'them', 'their', 'this', 'that', 'these', 'those', 'there',
+  'here', 'do', 'does', 'did', 'done', 'can', 'could', 'will', 'would',
+  'shall', 'should', 'may', 'might', 'must', 'please', 'tell', 'told',
+  'said', 'say', 'says', 'in', 'on', 'at', 'by', 'for', 'from', 'with',
+  'without', 'of', 'to', 'and', 'or', 'but', 'if', 'then', 'so', 'as',
+  'not', 'no', 'yes', 'ok', 'okay', 'hi', 'hello', 'hey', 'thanks',
+  'thank', 'earlier', 'before', 'ago', 'again', 'still', 'just',
+  'really', 'very', 'much', 'many', 'any', 'some', 'all', 'about',
+  'into', 'over', 'under', 'after', 'between', 'know', 'remember',
+  'recall', 'mentioned', 'mention', 'conversation', 'message',
+  'messages',
+]);
+
+// The content words of a text: lowercase alphanumeric tokens that
+// contain at least one letter, length >= 2, minus stopwords. Pure digit
+// tokens are excluded here — digit sequences are the exact-match pass's
+// job, where their formatting is handled properly.
+function contentWords(text) {
+  const words = new Set();
+  if (typeof text !== 'string' || !text) return words;
+  for (const token of text.toLowerCase().split(/[^a-z0-9]+/)) {
+    if (token.length < 2 || !/[a-z]/.test(token)) continue;
+    if (LEXICAL_STOPWORDS.has(token)) continue;
+    words.add(token);
+  }
+  return words;
+}
+
+// Lexical score in [0, 1]: the share of the query's content words that
+// appear in the stored message. Containment (not Jaccard) because the
+// question is short and the stored message is long — what matters is
+// whether the stored message covers what the user is asking about.
+function lexicalOverlap(queryWords, storedWords) {
+  if (!queryWords?.size || !storedWords?.size) return 0;
+  let hits = 0;
+  for (const word of queryWords) {
+    if (storedWords.has(word)) hits += 1;
+  }
+  return hits / queryWords.size;
+}
+
+// Digit sequences as people actually type them: 5+ digits in total,
+// allowing a leading + and spaces, dashes, dots or parentheses between
+// digits ("+92 328 1912413", "0300-1234567"). Returned digit-only, so a
+// stored sequence matches however either side was spaced or dashed.
+function extractDigitSequences(text) {
+  if (typeof text !== 'string' || !text) return [];
+  const sequences = [];
+  const matches = text.match(/\+?\d(?:[\s().-]*\d){4,}/g) || [];
+  for (const match of matches) {
+    const digits = match.replace(/\D/g, '');
+    if (digits.length >= 5) sequences.push(digits);
+  }
+  return sequences;
+}
+
+// Salient terms of the user's latest message, for the exact-match pass:
+// digit sequences (above), quoted strings, and ID-like tokens — mixed
+// letter/digit codes such as ZX-4815 or ABC123, which embeddings rank
+// poorly but users ask back verbatim.
+function extractSalientTerms(text) {
+  const terms = { digits: extractDigitSequences(text), phrases: [], ids: [] };
+  if (typeof text !== 'string' || !text) return terms;
+  const quoted = text.match(/["“”]([^"“”]{3,})["“”]|['‘’]([^'‘’]{3,})['‘’]/g) || [];
+  for (const q of quoted) {
+    const inner = q.slice(1, -1).trim().toLowerCase();
+    if (inner) terms.phrases.push(inner);
+  }
+  const idTokens =
+    text.match(/\b(?=[A-Za-z0-9_-]*\d)(?=[A-Za-z0-9_-]*[A-Za-z])[A-Za-z0-9][A-Za-z0-9_-]{2,}\b/g) ||
+    [];
+  for (const token of idTokens) terms.ids.push(token.toLowerCase());
+  return terms;
+}
+
+// Does a stored message contain one of the query's salient terms?
+// Digit terms compare digit-only, with containment either way, so a
+// number retyped with different spacing (or quoted back in part) still
+// matches; phrases and IDs compare case-insensitively as substrings.
+function hasExactMatch(content, contentDigits, terms) {
+  if (!terms) return false;
+  for (const queryDigits of terms.digits || []) {
+    for (const storedDigits of contentDigits || []) {
+      if (
+        storedDigits === queryDigits ||
+        storedDigits.includes(queryDigits) ||
+        queryDigits.includes(storedDigits)
+      ) {
+        return true;
+      }
+    }
+  }
+  if (typeof content !== 'string' || !content) return false;
+  const lower = content.toLowerCase();
+  for (const phrase of terms.phrases || []) {
+    if (phrase && lower.includes(phrase)) return true;
+  }
+  for (const id of terms.ids || []) {
+    if (id && lower.includes(id)) return true;
+  }
+  return false;
+}
+
+// The text the exact/lexical passes rank against. In the controller flow
+// the new user message has just been pushed onto the conversation, so it
+// IS the last user message of the list; an explicit queryText (tests,
+// other callers) always wins.
+function defaultQueryText(messages) {
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m && m.role === 'user' && typeof m.content === 'string' && m.content) {
+      return m.content;
+    }
+  }
+  const last = messages[messages.length - 1];
+  return last && typeof last.content === 'string' ? last.content : '';
+}
+
+// Hybrid retrieval over one conversation's messages OLDER than the
+// recent window; returns up to topK messages in chronological order.
+// Exact matches rank first; the remaining slots fill by combined score
+// (cosine, where an embedding exists, plus lexical overlap). The
+// exact/lexical passes cover messages WITHOUT embeddings in every path —
+// a missing embedding never makes a message invisible. When the semantic
+// signal is weak (see SEMANTIC_WEAK_THRESHOLD), an embedded message with
+// a non-positive cosine and no exact/lexical signal is not eligible: it
+// is noise, not memory. Retrieval never crosses conversations: the
+// caller passes only this conversation's messages, and only objects from
+// that list are ever returned. Failure-safe: any error returns [] and
+// the chat runs on the recent window alone.
 function retrieveRelevantMessages(
   messages,
   queryEmbedding,
-  { window = RECENT_WINDOW, topK = MEMORY_TOP_K } = {}
+  { window = RECENT_WINDOW, topK = MEMORY_TOP_K, queryText } = {}
 ) {
-  if (!queryEmbedding?.length || !messages?.length) return [];
-  const older = messages.slice(0, Math.max(0, messages.length - window));
-  return older
-    .map((message, index) => ({
-      message,
-      index,
-      score: cosineSimilarity(queryEmbedding, message.embedding),
-    }))
-    .filter((entry) => entry.message.embedding?.length)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, topK)
-    .sort((a, b) => a.index - b.index)
-    .map((entry) => entry.message);
+  try {
+    if (!messages?.length) return [];
+    const older = messages.slice(0, Math.max(0, messages.length - window));
+    if (!older.length) return [];
+
+    const effectiveQueryText =
+      typeof queryText === 'string' ? queryText : defaultQueryText(messages);
+    const terms = extractSalientTerms(effectiveQueryText);
+    const queryWords = contentWords(effectiveQueryText);
+    const hasEmbedding = Array.isArray(queryEmbedding) && queryEmbedding.length > 0;
+
+    const entries = older.map((message, index) => {
+      const content = typeof message?.content === 'string' ? message.content : '';
+      const rawCosine =
+        hasEmbedding && Array.isArray(message?.embedding) && message.embedding.length
+          ? cosineSimilarity(queryEmbedding, message.embedding)
+          : null;
+      // A corrupt stored vector (NaNs, wrong shape) reads as "no
+      // semantic signal", never as a score that poisons the ranking.
+      const cosine = Number.isFinite(rawCosine) ? rawCosine : null;
+      const lexical = lexicalOverlap(queryWords, contentWords(content));
+      const exact = hasExactMatch(content, extractDigitSequences(content), terms);
+      return {
+        message,
+        index,
+        cosine,
+        lexical,
+        exact,
+        combined: (cosine ?? 0) + lexical,
+      };
+    });
+
+    const scoredCosines = entries
+      .map((entry) => entry.cosine)
+      .filter((score) => typeof score === 'number');
+    const bestCosine = scoredCosines.length ? Math.max(...scoredCosines) : null;
+    const weakSemantic =
+      !hasEmbedding || bestCosine === null || bestCosine < SEMANTIC_WEAK_THRESHOLD;
+
+    const eligible = entries.filter((entry) => {
+      if (entry.exact || entry.lexical > 0) return true;
+      if (entry.cosine === null) return false;
+      // Semantic-only candidate: trusted when the semantic signal is
+      // strong (legacy behaviour), or when its own cosine is positive.
+      return !weakSemantic || entry.cosine > 0;
+    });
+
+    return eligible
+      .sort(
+        (a, b) =>
+          Number(b.exact) - Number(a.exact) ||
+          b.combined - a.combined ||
+          a.index - b.index
+      )
+      .slice(0, Math.max(0, topK))
+      .sort((a, b) => a.index - b.index)
+      .map((entry) => entry.message);
+  } catch (err) {
+    return [];
+  }
 }
 
 // The retrieved earlier messages as a labelled block, appended to the
@@ -219,4 +427,6 @@ module.exports = {
   buildMemoryBlock,
   RECENT_WINDOW,
   MEMORY_TOP_K,
+  SEMANTIC_WEAK_THRESHOLD,
+  extractSalientTerms,
 };

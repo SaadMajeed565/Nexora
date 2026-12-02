@@ -44,7 +44,7 @@ module.exports = {
         if (input.from) criteria.from = input.from;
         if (input.subject) criteria.subject = input.subject;
         if (input.since) criteria.since = new Date(input.since);
-        const uids = (await client.search(criteria)) || [];
+        const uids = (await client.search(criteria, { uid: true })) || [];
         const sliced = uids.slice(-input.limit).reverse();
         return { uids: sliced, count: sliced.length, totalMatches: uids.length };
       } finally { lock.release(); }

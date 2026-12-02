@@ -27,7 +27,7 @@ module.exports = {
   run: async (credentials, input) => {
     const { accessToken, domain } = getCredentials(credentials);
     const base = `https://www.zohoapis.${domain}/crm/v2`;
-    const res = await fetch(`${base}/${encodeURIComponent(input.module)}?ids=${encodeURIComponent(input.recordId)}`, { method: 'DELETE', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' }, });
+    const res = await fetch(`${base}/${encodeURIComponent(input.module)}?ids=${encodeURIComponent(input.recordId)}`, { method: 'DELETE', headers: { Authorization: `Zoho-oauthtoken ${accessToken}`, 'Content-Type': 'application/json' }, });
     const data = await res.json().catch(() => null);
     if (!res.ok) throw zohoError('delete record', res, data);
     const detail = (data && data.data && data.data[0]) || {};

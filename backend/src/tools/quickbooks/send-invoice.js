@@ -36,7 +36,7 @@ module.exports = {
   }),
   run: async (credentials, input) => {
     const { accessToken, realmId, base } = getCredentials(credentials);
-    const res = await fetch(`${base}/v3/company/${realmId}/invoice/${encodeURIComponent(input.invoiceId)}/send${input.email ? `?sendTo=${encodeURIComponent(input.email)}` : ''}`, { method: 'POST', headers: qbHeaders(accessToken), });
+    const res = await fetch(`${base}/v3/company/${realmId}/invoice/${encodeURIComponent(input.invoiceId)}/send${input.email ? `?sendTo=${encodeURIComponent(input.email)}` : ''}`, { method: 'POST', headers: { ...qbHeaders(accessToken), 'Content-Type': 'application/octet-stream' }, });
     const data = await res.json().catch(() => null);
     if (!res.ok) throw qbError('send invoice', res, data);
     const inv = data.Invoice || {};

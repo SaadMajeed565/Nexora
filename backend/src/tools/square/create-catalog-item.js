@@ -26,6 +26,9 @@ module.exports = {
   input: z.object({
     name: z.string().min(1, 'An item name is required'),
         description: z.string().optional(),
+        variationName: z.string().optional().default('Regular'),
+        amountCents: z.number().int().min(0).optional(),
+        currency: z.string().optional().default('USD'),
   }),
   run: async (credentials, input) => {
     const { accessToken, base } = getCredentials(credentials);
@@ -36,7 +39,7 @@ module.exports = {
         'Content-Type': 'application/json',
         'Square-Version': '2024-06-04',
       },
-      body: JSON.stringify({ idempotency_key: randomUUID(), object: { type: 'ITEM', id: '#item1', item_data: { name: input.name, ...(input.description ? { description: input.description } : {}) } } }),
+      body: JSON.stringify({ idempotency_key: randomUUID(), object: { type: 'ITEM', id: '#item1', item_data: { name: input.name, ...(input.description ? { description: input.description } : {}), variations: [{ type: 'ITEM_VARIATION', id: '#item1-variation', item_variation_data: { item_id: '#item1', name: input.variationName, pricing_type: input.amountCents != null ? 'FIXED_PRICING' : 'VARIABLE_PRICING', ...(input.amountCents != null ? { price_money: { amount: input.amountCents, currency: input.currency } } : {}) } }] } } }),
     });
     const data = await res.json().catch(() => null);
     if (!res.ok) throw squareError('create catalog item', res, data);

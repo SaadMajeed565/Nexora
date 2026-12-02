@@ -28,10 +28,9 @@ module.exports = {
       ? input.eventId
       : `${BASE_URL}/scheduled_events/${input.eventId}`;
     const params = new URLSearchParams({
-      event: eventUri,
       count: String(input.limit),
     });
-    const res = await fetch(`${BASE_URL}/event_invitees?${params}`, {
+    const res = await fetch(`${eventUri}/invitees?${params}`, {
       headers: { Authorization: `Bearer ${apiToken}` },
     });
     const data = await res.json().catch(() => null);

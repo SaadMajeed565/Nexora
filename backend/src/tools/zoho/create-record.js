@@ -32,7 +32,7 @@ module.exports = {
     const res = await fetch(`${base}/${encodeURIComponent(input.module)}`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${accessToken}`,
+        Authorization: `Zoho-oauthtoken ${accessToken}`,
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({ data: [input.fields] }),

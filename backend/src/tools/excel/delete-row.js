@@ -28,6 +28,21 @@ async function getAccessToken(credentials) {
   return data.access_token;
 }
 
+// Graph range delete "deletes the cells associated with the range" — a
+// single-cell address (A2) would delete only that one cell and shift
+// column A up, leaving the rest of the row in place. Deleting a row
+// needs a range spanning the row's full used width.
+function columnLetter(count) {
+  let n = count;
+  let letters = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    letters = String.fromCharCode(65 + rem) + letters;
+    n = Math.floor((n - 1) / 26);
+  }
+  return letters || 'A';
+}
+
 module.exports = {
   toolkit: 'excel',
   name: 'Delete row',
@@ -40,7 +55,21 @@ module.exports = {
   }),
   run: async (credentials, input) => {
     const token = await getAccessToken(credentials);
-    const res = await fetch(`https://graph.microsoft.com/v1.0/me/drive/items/${input.itemId}/workbook/worksheets/${encodeURIComponent(input.worksheet)}/range(address='A${input.rowIndex}')/delete`, {
+    const worksheetPath = `https://graph.microsoft.com/v1.0/me/drive/items/${input.itemId}/workbook/worksheets/${encodeURIComponent(input.worksheet)}`;
+    const usedRangeRes = await fetch(`${worksheetPath}/usedRange`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    const usedRangeData = await usedRangeRes.json().catch(() => ({}));
+    if (!usedRangeRes.ok) {
+      throw new Error(`excel: delete row failed (${usedRangeRes.status}): ${(usedRangeData.error && usedRangeData.error.message) || 'could not read the worksheet used range'}`);
+    }
+    let columnCount = Number.isInteger(usedRangeData.columnCount) ? usedRangeData.columnCount : 0;
+    if (!columnCount && Array.isArray(usedRangeData.values)) {
+      columnCount = usedRangeData.values.reduce((max, row) => Math.max(max, Array.isArray(row) ? row.length : 0), 0);
+    }
+    if (!columnCount) columnCount = 1;
+    const address = `A${input.rowIndex}:${columnLetter(columnCount)}${input.rowIndex}`;
+    const res = await fetch(`${worksheetPath}/range(address='${address}')/delete`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${token}`,

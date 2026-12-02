@@ -22,7 +22,11 @@ module.exports = {
   }),
   run: async (credentials, input) => {
     const { accessToken } = getCredentials(credentials);
-    const url = `https://graph.microsoft.com/v1.0/me/drive/root/search(q='${encodeURIComponent(input.query)}')?$top=${input.limit}`;
+    // The query sits inside single quotes in the OData function call, so
+    // an apostrophe in the query must be escaped by doubling it ('')
+    // before URL-encoding — encodeURIComponent alone leaves ' as-is.
+    const escapedQuery = input.query.replace(/'/g, "''");
+    const url = `https://graph.microsoft.com/v1.0/me/drive/root/search(q='${encodeURIComponent(escapedQuery)}')?$top=${input.limit}`;
     const res = await fetch(url, {
       headers: {
         Authorization: `Bearer ${accessToken}`,

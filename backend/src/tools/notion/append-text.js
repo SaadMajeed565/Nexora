@@ -25,7 +25,7 @@ module.exports = {
     const res = await fetch(
       `https://api.notion.com/v1/blocks/${input.pageId}/children`,
       {
-        method: 'POST',
+        method: 'PATCH',
         headers: {
           Authorization: `Bearer ${apiKey}`,
           'Notion-Version': '2022-06-28',

@@ -53,7 +53,7 @@ module.exports = {
     message: z.string().min(1, 'A reply is required'),
   }),
   run: async (credentials, input) => {
-    const res = await graphFetch(credentials, `/teams/${input.teamId}/channels/${input.channelId}/messages/${input.messageId}/replies`, { method: 'POST', body: JSON.stringify({ body: { content: input.message } }) });
+    const res = await graphFetch(credentials, `/teams/${input.teamId}/channels/${input.channelId}/messages/${input.messageId}/replies`, { method: 'POST', body: JSON.stringify({ body: { contentType: 'text', content: input.message } }) });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(`teams: reply failed (${res.status}): ${(data.error && data.error.message) || 'unknown error'}`);
     return { messageId: data.id, teamId: input.teamId, channelId: input.channelId };

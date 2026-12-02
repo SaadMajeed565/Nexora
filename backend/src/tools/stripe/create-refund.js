@@ -27,6 +27,10 @@ module.exports = {
     if (!input.paymentIntentId && !input.chargeId) {
       throw new Error('stripe: a paymentIntentId or chargeId is required to refund');
     }
+    if (input.paymentIntentId && input.chargeId) {
+      // Stripe docs: a refund specifies a Charge OR a PaymentIntent — not both.
+      throw new Error('stripe: provide only one of paymentIntentId or chargeId to refund');
+    }
     const stripe = getClient(credentials);
     const refund = await stripe.refunds.create({
       ...(input.paymentIntentId ? { payment_intent: input.paymentIntentId } : {}),

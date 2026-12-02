@@ -28,6 +28,21 @@ async function getAccessToken(credentials) {
   return data.access_token;
 }
 
+// Graph range update requires the values array dimensions to match the
+// range dimensions (docs example: address 'A1:B2' with a 2x2 values
+// array; a mismatch returns InvalidArgument), so the address must span
+// exactly as many columns as the row has values.
+function columnLetter(count) {
+  let n = count;
+  let letters = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    letters = String.fromCharCode(65 + rem) + letters;
+    n = Math.floor((n - 1) / 26);
+  }
+  return letters || 'A';
+}
+
 module.exports = {
   toolkit: 'excel',
   name: 'Update row',
@@ -41,7 +56,8 @@ module.exports = {
   }),
   run: async (credentials, input) => {
     const token = await getAccessToken(credentials);
-    const res = await fetch(`https://graph.microsoft.com/v1.0/me/drive/items/${input.itemId}/workbook/worksheets/${encodeURIComponent(input.worksheet)}/range(address='A${input.rowIndex}')`, {
+    const address = `A${input.rowIndex}:${columnLetter(input.values.length)}${input.rowIndex}`;
+    const res = await fetch(`https://graph.microsoft.com/v1.0/me/drive/items/${input.itemId}/workbook/worksheets/${encodeURIComponent(input.worksheet)}/range(address='${address}')`, {
       method: 'PATCH',
       headers: {
         Authorization: `Bearer ${token}`,
@@ -53,6 +69,6 @@ module.exports = {
     if (!res.ok) {
       throw new Error(`excel: update row failed (${res.status}): ${(data.error && data.error.message) || 'unknown error'}`);
     }
-    return { range: `A${input.rowIndex}`, rowIndex: input.rowIndex };
+    return { range: address, rowIndex: input.rowIndex };
   },
 };

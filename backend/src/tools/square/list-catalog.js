@@ -28,7 +28,10 @@ module.exports = {
   }),
   run: async (credentials, input) => {
     const { accessToken, base } = getCredentials(credentials);
-    const res = await fetch(`${base}/v2/catalog/list?types=${encodeURIComponent(input.types)}&limit=${input.limit}`, {
+    // Square ListCatalog has NO limit parameter (only cursor, types,
+    // catalog_version; page size is fixed at 100) — do not send one.
+    // The caller's limit is applied locally to the returned page below.
+    const res = await fetch(`${base}/v2/catalog/list?types=${encodeURIComponent(input.types)}`, {
       headers: {
         Authorization: `Bearer ${accessToken}`,
         'Content-Type': 'application/json',
@@ -37,7 +40,7 @@ module.exports = {
     });
     const data = await res.json().catch(() => null);
     if (!res.ok) throw squareError('list catalog', res, data);
-    const objects = (data.objects || []).map((o) => ({ id: o.id, type: o.type, name: (o.item_data && o.item_data.name) || (o.category_data && o.category_data.name) || null }));
+    const objects = (data.objects || []).slice(0, input.limit).map((o) => ({ id: o.id, type: o.type, name: (o.item_data && o.item_data.name) || (o.category_data && o.category_data.name) || null }));
     return { objects, count: objects.length };
   },
 };

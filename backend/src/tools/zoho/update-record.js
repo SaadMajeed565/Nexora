@@ -35,7 +35,7 @@ module.exports = {
       {
         method: 'PUT',
         headers: {
-          Authorization: `Bearer ${accessToken}`,
+          Authorization: `Zoho-oauthtoken ${accessToken}`,
           'Content-Type': 'application/json',
         },
         body: JSON.stringify({ data: [input.fields] }),

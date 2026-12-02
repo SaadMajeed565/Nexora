@@ -20,6 +20,7 @@ module.exports = {
     contactId: z.string().min(1, 'A contact ID is required'),
     amount: z.number().positive('Amount must be positive'),
     description: z.string().min(1, 'A description is required'),
+    accountCode: z.string().min(1, 'An account code is required (chart-of-accounts code for the line, e.g. 200)'),
   }),
   run: async (credentials, input) => {
     const { accessToken, tenantId, base } = getCredentials(credentials);
@@ -41,6 +42,7 @@ module.exports = {
                 Description: input.description,
                 Quantity: 1,
                 UnitAmount: input.amount,
+                AccountCode: input.accountCode,
               },
             ],
           },

@@ -41,7 +41,7 @@ module.exports = {
   }),
   run: async (credentials, input) => {
     const { token } = getCredentials(credentials);
-    const res = await fetch(`https://discord.com/api/v10/channels/${input.channelId}/pins/${input.messageId}`, { method: 'PUT', headers: { Authorization: 'Bot ' + token } });
+    const res = await fetch(`https://discord.com/api/v10/channels/${input.channelId}/messages/pins/${input.messageId}`, { method: 'PUT', headers: { Authorization: 'Bot ' + token } });
     if (!res.ok) { const data = await res.json().catch(() => ({})); throw new Error(`discord: pin failed (${res.status}): ${data.message || 'unknown error'}`); }
     return { pinned: true, messageId: input.messageId, channelId: input.channelId };
   },

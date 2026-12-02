@@ -24,7 +24,7 @@ module.exports = {
   description: 'Searches Square orders at a location.',
   input: z.object({
     locationId: z.string().min(1, 'A location ID is required'),
-        limit: z.number().int().min(1).max(1000).optional().default(20),
+        limit: z.number().int().min(1).max(500).optional().default(20),
   }),
   run: async (credentials, input) => {
     const { accessToken, base } = getCredentials(credentials);
