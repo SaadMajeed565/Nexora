@@ -25,6 +25,7 @@ function getAuth(credentials) {
 module.exports = {
   toolkit: 'googledrive',
   name: 'Search files',
+  write: false,
   description: 'Finds files by name or content (the knowledge base search).',
   input: z.object({
     query: z.string().min(1, 'A search query is required (e.g. "refund policy")'),

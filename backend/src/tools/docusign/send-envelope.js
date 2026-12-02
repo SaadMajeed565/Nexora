@@ -21,6 +21,7 @@ function getBase(credentials) {
 module.exports = {
   toolkit: 'docusign',
   name: 'Send envelope',
+  write: true,
   description: 'Sends a DocuSign envelope from a template to a signer.',
   input: z.object({
     templateId: z.string().min(1, 'A template ID is required'),

@@ -19,6 +19,7 @@ function getClient(credentials) {
 module.exports = {
   toolkit: 'openai',
   name: 'Generate image',
+  write: false,
   description: 'Generates an image with an OpenAI image model.',
   input: z.object({
     prompt: z.string().min(1, 'A prompt is required'),

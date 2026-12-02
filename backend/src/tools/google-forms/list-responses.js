@@ -25,6 +25,7 @@ function getAuth(credentials) {
 module.exports = {
   toolkit: 'google-forms',
   name: 'List responses',
+  write: false,
   description: 'Lists responses submitted to a Google Form.',
   input: z.object({
     formId: z.string().min(1, 'A form id is required'),

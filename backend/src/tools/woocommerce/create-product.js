@@ -20,6 +20,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'woocommerce',
   name: 'Create product',
+  write: true,
   description: 'Creates a product in a WooCommerce store.',
   input: z.object({
     name: z.string().min(1, 'A product name is required'),
@@ -43,9 +44,9 @@ module.exports = {
         status: input.status,
       }),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => null);
     if (!res.ok) {
-      const msg = data.message || 'unknown error';
+      const msg = (data && data.message) || 'unknown error';
       throw new Error(`woocommerce: create product failed (${res.status}): ${msg}`);
     }
     return { id: data.id, name: data.name };

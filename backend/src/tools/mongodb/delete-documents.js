@@ -35,6 +35,7 @@ const nonEmptyRecord = (message) =>
 module.exports = {
   toolkit: 'mongodb',
   name: 'Delete documents',
+  write: true,
   description: 'Deletes all documents in a MongoDB collection that match a filter.',
   input: z.object({
     database: z.string().min(1, 'A database name is required'),

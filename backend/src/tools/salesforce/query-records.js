@@ -16,6 +16,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'salesforce',
   name: 'Query records',
+  write: false,
   description: 'Queries Salesforce records with SOQL.',
   input: z.object({
     soql: z.string().min(1, 'A SOQL query is required'),
@@ -33,9 +34,9 @@ module.exports = {
         },
       }
     );
-    const data = await res.json();
+    const data = await res.json().catch(() => null);
     if (!res.ok) {
-      const msg = Array.isArray(data) ? (data[0] && data[0].message) || 'unknown error' : data.message || 'unknown error';
+      const msg = Array.isArray(data) ? (data[0] && data[0].message) || 'unknown error' : (data && data.message) || 'unknown error';
       throw new Error(`salesforce: query records failed (${res.status}): ${msg}`);
     }
     return {

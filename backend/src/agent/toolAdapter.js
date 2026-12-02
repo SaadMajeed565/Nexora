@@ -3,7 +3,6 @@
 const { tools } = require('../tools');
 
 const MAX_RESULT_CHARS = 50000;
-const WRITE_PATTERN = /(send|create|update|append|insert|delete)/;
 
 function slug(s) {
   return String(s)
@@ -21,6 +20,15 @@ function capResult(result) {
   const s = JSON.stringify(result);
   if (s.length <= MAX_RESULT_CHARS) return result;
   return { truncated: true, preview: s.slice(0, MAX_RESULT_CHARS) };
+}
+
+// A tool is a write only when its module says so explicitly: every
+// catalog tool carries a boolean `write` flag, judged by what its run()
+// actually does (mutates / sends / pays / uploads / posts / deletes
+// anything external). A tool with NO flag (custom or legacy code) is
+// treated as a WRITE — the safe default — never guessed from its name.
+function isWriteTool(t) {
+  return t.write !== false;
 }
 
 /**
@@ -43,13 +51,14 @@ async function buildAiSdkTools({ credentialsByToolkit, allow, confirm }) {
     const credentials = credentialsByToolkit[t.toolkit];
     if (!credentials) continue; // user hasn't connected this toolkit
 
-    const isWrite = WRITE_PATTERN.test(slug(t.name));
-    // http_make_request is a write only when it changes something: any
-    // method other than GET. Decided per call, from the actual input.
-    // (webhook's "Send webhook" is already a write via WRITE_PATTERN.)
+    const isWrite = isWriteTool(t);
+    // http_make_request is flagged write (it CAN mutate), but it is a
+    // write only when it actually changes something: any method other
+    // than GET. Decided per call, from the actual input.
     const writeForInput = (inp) =>
-      isWrite ||
-      (id === 'http_make_request' && String((inp && inp.method) || 'GET').toUpperCase() !== 'GET');
+      id === 'http_make_request'
+        ? String((inp && inp.method) || 'GET').toUpperCase() !== 'GET'
+        : isWrite;
 
     out[id] = tool({
       description: t.description,
@@ -70,4 +79,4 @@ async function buildAiSdkTools({ credentialsByToolkit, allow, confirm }) {
   return out;
 }
 
-module.exports = { buildAiSdkTools, toolId };
+module.exports = { buildAiSdkTools, toolId, isWriteTool };

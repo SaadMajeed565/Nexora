@@ -135,12 +135,33 @@ async function ingestDocument({ agent, ownerId, filename, mime, size, buffer, em
   return document;
 }
 
+// Normalise the owner argument (A2-F2): callers may pass a bare user
+// id (string/ObjectId) or an options-shaped { ownerId } / { owner }.
+function normaliseOwnerId(ownerArg) {
+  if (!ownerArg) return null;
+  if (
+    typeof ownerArg === 'object' &&
+    !(ownerArg instanceof require('mongoose').Types.ObjectId) &&
+    ('ownerId' in ownerArg || 'owner' in ownerArg)
+  ) {
+    return ownerArg.ownerId || ownerArg.owner || null;
+  }
+  return ownerArg;
+}
+
 // Score one agent's embedded chunks against the query embedding and
 // return the top-K, best first. Each returned chunk carries its
 // document's filename (populated, and also joined onto `filename`).
-async function retrieveRelevantChunks(agentId, queryEmbedding, topK = 4) {
+// A2-F2: when an owner is supplied (the chat path passes the
+// requester's id), retrieval is scoped to chunks THAT user owns — one
+// user's documents never surface in another user's chat. Callers that
+// pass no owner keep the previous agent-only behaviour.
+async function retrieveRelevantChunks(agentId, queryEmbedding, topK = 4, ownerArg = null) {
   if (!agentId || !queryEmbedding?.length) return [];
-  const chunks = await KnowledgeChunk.find({ agent: agentId }).populate(
+  const filter = { agent: agentId };
+  const ownerId = normaliseOwnerId(ownerArg);
+  if (ownerId) filter.owner = ownerId;
+  const chunks = await KnowledgeChunk.find(filter).populate(
     'document',
     'filename'
   );
@@ -190,6 +211,8 @@ async function retrieveKnowledgeBlock({
   queryEmbedding,
   embedFn,
   topK = 4,
+  ownerId = null,
+  owner = null,
 } = {}) {
   try {
     let embedding = queryEmbedding;
@@ -198,7 +221,12 @@ async function retrieveKnowledgeBlock({
       embedding = await embed(message);
     }
     if (!embedding?.length) return '';
-    const chunks = await retrieveRelevantChunks(agentId, embedding, topK);
+    const chunks = await retrieveRelevantChunks(
+      agentId,
+      embedding,
+      topK,
+      ownerId || owner || null
+    );
     return buildKnowledgeBlock(chunks);
   } catch (err) {
     return '';

@@ -19,6 +19,7 @@ function getModel(credentials, modelName) {
 module.exports = {
   toolkit: 'gemini',
   name: 'Chat',
+  write: false,
   description: 'Runs a chat completion with a Google Gemini model.',
   input: z.object({
     model: z.string().min(1, 'A model is required').optional().default('gemini-2.5-flash'),

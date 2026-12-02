@@ -28,6 +28,7 @@ const MAX_CONTENT_CHARS = 50000;
 module.exports = {
   toolkit: 'googledocs',
   name: 'Read document',
+  write: false,
   description: 'Reads a Google Doc as plain text.',
   input: z.object({
     documentId: z.string().min(1, 'A document id is required'),

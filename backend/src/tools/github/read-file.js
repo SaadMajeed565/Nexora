@@ -23,6 +23,7 @@ const MAX_CONTENT_CHARS = 50000;
 module.exports = {
   toolkit: 'github',
   name: 'Read file',
+  write: false,
   description: "Reads a file's content from a repo.",
   input: z.object({
     owner: z.string().min(1, 'A repo owner is required'),

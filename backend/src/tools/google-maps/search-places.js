@@ -19,6 +19,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'google-maps',
   name: 'Search places',
+  write: false,
   description: 'Searches for places matching a text query using the Google Places API.',
   input: z.object({
     query: z.string().min(1, 'A search query is required'),

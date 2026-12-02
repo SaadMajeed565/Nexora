@@ -1,4 +1,8 @@
 const { z } = require('zod');
+// The blueprint tool/step schemas are the single source of truth for
+// tool and workflow shapes (services/blueprint.service) — adopt
+// overrides are held to exactly the same shapes (A2-F5).
+const { toolSchema, stepSchema } = require('../services/blueprint.service');
 
 const registerSchema = z.object({
   name: z.string().min(2, 'Name is required'),
@@ -29,8 +33,12 @@ const adoptSchema = z.object({
       name: z.string().min(2).optional(),
       description: z.string().min(1).optional(),
       fallback: z.string().min(1).optional(),
-      tools: z.array(z.any()).optional(),
-      workflow: z.array(z.any()).optional(),
+      // A2-F5: no more z.any() — override tools/steps must match the
+      // blueprint schemas. Cross-step rules (toolkit restriction,
+      // workflow references, semantic validity) are enforced in the
+      // library controller, which knows the library agent being adopted.
+      tools: z.array(toolSchema).optional(),
+      workflow: z.array(stepSchema).optional(),
       triggers: z.array(z.string()).optional(),
       capabilities: z.array(z.string()).optional(),
       useCases: z.array(z.string()).optional(),

@@ -17,6 +17,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'mailchimp',
   name: 'List audiences',
+  write: false,
   description: 'Lists Mailchimp audiences (lists).',
   input: z.object({
     limit: z.number().int().min(1).max(100).default(20),

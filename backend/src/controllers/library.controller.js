@@ -3,6 +3,11 @@ const Blueprint = require('../models/Blueprint');
 const Workspace = require('../models/Workspace');
 const { rankMatches } = require('../services/matching.service');
 const { getMemberWorkspace } = require('../utils/workspace');
+const {
+  toolSchema,
+  stepSchema,
+  validateBlueprintSemantics,
+} = require('../services/blueprint.service');
 
 // UC-07: list prebuilt agents, with optional category + search.
 async function listLibraryAgents(req, res, next) {
@@ -76,8 +81,59 @@ async function adoptAgent(req, res, next) {
     const edited = {};
     if (mode === 'customize' && overrides) {
       OVERRIDABLE.forEach((k) => {
+        if (k === 'tools' || k === 'workflow') return; // validated below
         if (overrides[k] !== undefined) edited[k] = overrides[k];
       });
+      // A2-F5: customize overrides for tools/workflow are validated,
+      // never copied verbatim. Tools must match the blueprint tool
+      // schema and may only use toolkits the library agent itself
+      // carries — adopting must never mint an agent wielding toolkits
+      // it was never granted. A workflow override must pass the full
+      // semantic validator (references, unique ids, decision shape,
+      // tool names, cycles) against the effective tool list.
+      if (overrides.tools !== undefined) {
+        const parsedTools = toolSchema.array().safeParse(overrides.tools);
+        if (!parsedTools.success) {
+          return res.status(400).json({ error: parsedTools.error.issues[0].message });
+        }
+        if (!parsedTools.data.length) {
+          return res.status(400).json({ error: 'At least one tool is required' });
+        }
+        const allowedToolkits = new Set(
+          (libraryAgent.tools || []).map((t) => t.toolkit).filter(Boolean)
+        );
+        for (const tool of parsedTools.data) {
+          if (!allowedToolkits.has(tool.toolkit)) {
+            return res.status(400).json({
+              error: `Tool "${tool.name}" uses toolkit "${tool.toolkit}", which is not one of this library agent's toolkits`,
+            });
+          }
+        }
+        edited.tools = parsedTools.data;
+      }
+      if (overrides.workflow !== undefined) {
+        const parsedSteps = stepSchema.array().safeParse(overrides.workflow);
+        if (!parsedSteps.success) {
+          return res.status(400).json({ error: parsedSteps.error.issues[0].message });
+        }
+        const effectiveTools = edited.tools || base.tools || [];
+        const semanticError = validateBlueprintSemantics(effectiveTools, parsedSteps.data);
+        if (semanticError) {
+          return res.status(400).json({ error: semanticError });
+        }
+        edited.workflow = parsedSteps.data;
+      } else if (edited.tools) {
+        // Tools replaced but the library workflow kept: every tool
+        // step in that workflow must still name one of the new tools.
+        const newToolNames = new Set(edited.tools.map((t) => t.name));
+        for (const step of libraryAgent.workflow || []) {
+          if (step.type === 'tool' && step.tool && !newToolNames.has(step.tool)) {
+            return res.status(400).json({
+              error: `Workflow step "${step.name}" uses tool "${step.tool}", which is not one of the override tools`,
+            });
+          }
+        }
+      }
     }
     const agent = await Agent.create({
       ...base,

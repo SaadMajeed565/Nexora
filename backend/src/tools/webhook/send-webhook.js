@@ -12,6 +12,7 @@ const { z } = require('zod');
 module.exports = {
   toolkit: 'webhook',
   name: 'Send webhook',
+  write: true,
   description: 'Sends a JSON payload to a webhook URL (outgoing webhook).',
   input: z.object({
     url: z

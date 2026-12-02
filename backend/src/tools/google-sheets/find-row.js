@@ -25,6 +25,7 @@ function getAuth(credentials) {
 module.exports = {
   toolkit: 'google-sheets',
   name: 'Find row',
+  write: false,
   description:
     'Looks up the first row where a column matches a value (e.g. order number -> order status). Returns the row and its 1-based row number, or null.',
   input: z.object({

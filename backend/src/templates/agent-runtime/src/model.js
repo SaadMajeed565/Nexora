@@ -19,7 +19,14 @@ function getModel() {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey) return null;
   const modelId = process.env.GEMINI_MODEL || DEFAULT_MODEL;
-  const google = createGoogleGenerativeAI({ apiKey });
+  // Optional GEMINI_BASE_URL overrides the provider endpoint. Default
+  // behaviour is identical when it is unset; the override exists as a
+  // testability hook so the Tester can point the agent at a stub model
+  // server instead of the real Gemini API.
+  const baseURL = process.env.GEMINI_BASE_URL;
+  const google = baseURL
+    ? createGoogleGenerativeAI({ apiKey, baseURL })
+    : createGoogleGenerativeAI({ apiKey });
 
   return {
     // Plain reply text for a system prompt + user prompt pair.

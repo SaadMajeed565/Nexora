@@ -26,6 +26,7 @@ function pageTitle(page) {
 module.exports = {
   toolkit: 'notion',
   name: 'Search pages',
+  write: false,
   description: 'Searches Notion pages the integration can see.',
   input: z.object({
     query: z.string().optional().default(''),

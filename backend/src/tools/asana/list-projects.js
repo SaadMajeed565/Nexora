@@ -20,6 +20,7 @@ function errorMessage(data) {
 module.exports = {
   toolkit: 'asana',
   name: 'List projects',
+  write: false,
   description: 'Lists Asana projects.',
   input: z.object({
     limit: z.number().int().min(1).max(100).default(20),

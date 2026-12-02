@@ -18,6 +18,7 @@ function authHeader({ apiKey }) {
 module.exports = {
   toolkit: 'freshdesk',
   name: 'List tickets',
+  write: false,
   description: 'Lists tickets in Freshdesk.',
   input: z.object({
     limit: z.number().int().min(1).max(100).default(20),

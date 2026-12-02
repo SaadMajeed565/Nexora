@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'dropbox',
   name: 'Upload file',
+  write: true,
   description: 'Uploads a file (base64 content) to Dropbox, overwriting any existing file at the path.',
   input: z.object({
     path: z.string().min(1, 'A destination path is required'),

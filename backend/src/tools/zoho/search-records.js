@@ -20,6 +20,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'zoho',
   name: 'Search records',
+  write: false,
   description: 'Searches records in a Zoho CRM module using a criteria expression.',
   input: z.object({
     module: z.string().min(1, 'A module name is required'),

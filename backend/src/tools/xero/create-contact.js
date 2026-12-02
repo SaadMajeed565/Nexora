@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'xero',
   name: 'Create contact',
+  write: true,
   description: 'Creates a contact in Xero.',
   input: z.object({
     name: z.string().min(1, 'A contact name is required'),

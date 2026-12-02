@@ -113,7 +113,7 @@ All three require authentication (`401` without a token).
 
 ## Verification
 
-`nexora-test/e2e-module8.js` — 37 checks: version derivation (v1/v2,
+`nexora-test/e2e-module8.js` — 38 checks: version derivation (v1/v2,
 failed build excluded, completion-order numbering), the deployment
 pinning the active version, rollback re-deploying the target's image
 tag (asserted from the fake docker's recorded builds), rejection of
@@ -121,6 +121,6 @@ failed/foreign rollback targets, the daemon-down rollback recording
 target + `error` + reason while still marking the target active,
 build logs returning persisted lines, runtime logs passing through
 with `tail` honored, and the full HTTP surface (401/404/400/503
-shapes). Regression suites stay green: e2e-module4 (30),
-e2e-module6 (31), e2e-tools (2130), e2e-vault (46); the frontend
+shapes). Regression suites stay green: e2e-module4 (31),
+e2e-module6 (43), e2e-tools (2130 mocked contract tests), e2e-vault (48); the frontend
 production build passes.

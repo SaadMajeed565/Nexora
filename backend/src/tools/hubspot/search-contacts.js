@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'hubspot',
   name: 'Search contacts',
+  write: false,
   description: 'Searches HubSpot contacts by a query string.',
   input: z.object({
     query: z.string().min(1, 'A search query is required'),
@@ -33,9 +34,9 @@ module.exports = {
         properties: ['email', 'firstname', 'lastname'],
       }),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => null);
     if (!res.ok) {
-      throw new Error(`hubspot: search contacts failed (${res.status}): ${data.message || 'unknown error'}`);
+      throw new Error(`hubspot: search contacts failed (${res.status}): ${(data && data.message) || 'unknown error'}`);
     }
     return {
       contacts: (data.results || []).map((c) => ({

@@ -10,18 +10,25 @@ const { z } = require('zod');
 module.exports = {
   toolkit: 'whatsapp',
   name: 'Read incoming messages',
+  write: false,
   description:
     'Parses a WhatsApp webhook payload (what Meta posts when a customer replies) into a list of messages. No credentials needed — this is a pure parser.',
   input: z.object({
     payload: z.record(z.any()),
   }),
   run: async (_credentials, input) => {
+    // Guard the payload dereference: callers on the generated-agent runner
+    // path invoke run() without zod parsing first, so a missing/malformed
+    // payload must fail with a named error, not a raw TypeError.
+    if (!input || !input.payload || typeof input.payload !== 'object' || Array.isArray(input.payload)) {
+      throw new Error('whatsapp: a webhook payload with entry[] is required');
+    }
     const messages = [];
     const entries = Array.isArray(input.payload.entry) ? input.payload.entry : [];
     for (const entry of entries) {
-      const changes = Array.isArray(entry.changes) ? entry.changes : [];
+      const changes = Array.isArray(entry && entry.changes) ? entry.changes : [];
       for (const change of changes) {
-        const value = change.value || {};
+        const value = (change && change.value) || {};
         const incoming = Array.isArray(value.messages) ? value.messages : [];
         for (const m of incoming) {
           messages.push({

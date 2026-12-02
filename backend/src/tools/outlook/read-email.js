@@ -31,6 +31,7 @@ async function getAccessToken(credentials) {
 module.exports = {
   toolkit: 'outlook',
   name: 'Read email',
+  write: false,
   description: 'Reads one Outlook email message in full.',
   input: z.object({
     messageId: z.string().min(1, 'A message id is required'),

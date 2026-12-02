@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'sendgrid',
   name: 'Send email',
+  write: true,
   description: 'Sends an email through SendGrid.',
   input: z.object({
     to: z.string().email('A valid recipient email is required'),

@@ -25,6 +25,7 @@ function getAuth(credentials) {
 module.exports = {
   toolkit: 'googledocs',
   name: 'Append text',
+  write: true,
   description: 'Appends text to the end of a Google Doc.',
   input: z.object({
     documentId: z.string().min(1, 'A document id is required'),

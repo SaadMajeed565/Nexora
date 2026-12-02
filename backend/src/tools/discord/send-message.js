@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'discord',
   name: 'Send message',
+  write: true,
   description: 'Sends a message to a Discord channel.',
   input: z.object({
     channelId: z.string().min(1, 'A channel id is required'),

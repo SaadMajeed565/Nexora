@@ -7,10 +7,18 @@ function signToken(user) {
   return jwt.sign({ sub: user._id.toString() }, process.env.JWT_SECRET, { expiresIn: '7d' });
 }
 
+// Emails are stored lowercased (User schema), so every lookup must use
+// the same normal form — otherwise 'A@x.com' slips past the duplicate
+// check and dies on the unique index as a 500 (audit Area 2 F15).
+function normaliseEmail(email) {
+  return typeof email === 'string' ? email.trim().toLowerCase() : email;
+}
+
 // UC-02: register + create a default personal workspace.
 async function register(req, res, next) {
   try {
-    const { name, email, password } = req.body;
+    const { name, password } = req.body;
+    const email = normaliseEmail(req.body.email);
     const existing = await User.findOne({ email });
     if (existing) return res.status(409).json({ error: 'User already exists' });
     const passwordHash = await bcrypt.hash(password, 10);
@@ -23,6 +31,11 @@ async function register(req, res, next) {
     const token = signToken(user);
     res.status(201).json({ token, user, workspace });
   } catch (err) {
+    // A duplicate that raced past the lookup hits the unique index:
+    // that is a 409, not a 500 (audit Area 2 F15).
+    if (err && err.code === 11000) {
+      return res.status(409).json({ error: 'User already exists' });
+    }
     next(err);
   }
 }
@@ -30,7 +43,8 @@ async function register(req, res, next) {
 // UC-01: login with email + password, returns a timed JWT.
 async function login(req, res, next) {
   try {
-    const { email, password } = req.body;
+    const { password } = req.body;
+    const email = normaliseEmail(req.body.email);
     const user = await User.findOne({ email });
     if (!user) return res.status(401).json({ error: 'Invalid email or password' });
     const ok = await bcrypt.compare(password, user.passwordHash);

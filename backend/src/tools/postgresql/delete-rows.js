@@ -50,6 +50,7 @@ const nonEmptyRecord = (message) =>
 module.exports = {
   toolkit: 'postgresql',
   name: 'Delete rows',
+  write: true,
   description: 'Deletes rows from a PostgreSQL table that match a filter.',
   input: z.object({
     table: z.string().min(1, 'A table name is required'),

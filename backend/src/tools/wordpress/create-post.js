@@ -22,6 +22,7 @@ function authHeader({ username, appPassword }) {
 module.exports = {
   toolkit: 'wordpress',
   name: 'Create post',
+  write: true,
   description: 'Creates a post on a WordPress site.',
   input: z.object({
     title: z.string().min(1, 'A post title is required'),

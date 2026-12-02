@@ -18,7 +18,7 @@ action written to an audit log.
   exact tools), and only the tool files the agent actually uses are copied into
   its project — a generated agent runs standalone, with no dependency on the
   Nexora backend.
-- **Tool catalog** — 65 toolkits, 194 tools, all self-hosted: Gmail, Google
+- **Tool catalog** — 65 toolkits, 643 tools, all self-hosted: Gmail, Google
   Sheets, Calendar, Drive, Docs, WhatsApp, Telegram, Slack, GitHub, Stripe,
   Notion, HubSpot, Shopify, Zoom, PayPal, Twilio and many more. Each tool is a
   small self-contained file using the service's official library or REST API.
@@ -90,7 +90,7 @@ nexora/
 │       │   ├── audit.service.js       # audit log writes + queries
 │       │   └── modelRouter.service.js # which Gemini model each task uses
 │       ├── agent/               # chat <-> tool catalog bridge + tool search
-│       ├── tools/               # the self-hosted catalog (65 toolkits, 194 tools)
+│       ├── tools/               # the self-hosted catalog (65 toolkits, 643 tools)
 │       └── templates/
 │           └── agent-runtime/         # runtime template for generated agents
 ├── generated-agents/          # output of the Builder pipeline (gitignored)

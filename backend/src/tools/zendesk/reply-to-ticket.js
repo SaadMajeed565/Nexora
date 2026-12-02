@@ -18,6 +18,7 @@ function authHeader({ email, apiToken }) {
 module.exports = {
   toolkit: 'zendesk',
   name: 'Reply to ticket',
+  write: true,
   description: 'Adds a public reply to a Zendesk ticket.',
   input: z.object({
     ticketId: z.number().int().positive('A ticket ID is required'),

@@ -19,6 +19,7 @@ function getClient(credentials) {
 module.exports = {
   toolkit: 'stripe',
   name: 'Create customer',
+  write: true,
   description: 'Creates a customer in Stripe.',
   input: z.object({
     email: z.string().email('A valid email is required'),

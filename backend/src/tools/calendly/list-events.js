@@ -31,6 +31,7 @@ async function getCurrentUser(apiToken) {
 module.exports = {
   toolkit: 'calendly',
   name: 'List events',
+  write: false,
   description: 'Lists active scheduled Calendly events for the organization.',
   input: z.object({
     organizationUri: z.string().optional(),

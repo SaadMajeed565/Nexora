@@ -10,11 +10,23 @@ export default function Dashboard() {
   const [agents, setAgents] = useState([]);
   const [name, setName] = useState('');
   const [error, setError] = useState('');
+  // F6: the agents fetch gets its own error state, separate from the
+  // workspaces/general error, so a failure is not shown as "no agents".
+  const [agentsError, setAgentsError] = useState('');
+  // F8: loading flag so the empty state does not flash before the
+  // first fetch settles.
+  const [agentsLoading, setAgentsLoading] = useState(true);
   const [creating, setCreating] = useState(false);
 
   useEffect(() => {
     fetchWorkspaces().then(setWorkspaces).catch(() => setError('Could not load workspaces.'));
-    listUserAgents().then(setAgents).catch(() => {});
+    listUserAgents()
+      .then((loaded) => {
+        setAgents(loaded);
+        setAgentsError('');
+      })
+      .catch(() => setAgentsError('Could not load your agents.'))
+      .finally(() => setAgentsLoading(false));
   }, []);
 
   async function handleCreate(e) {
@@ -53,8 +65,10 @@ export default function Dashboard() {
             <p className="nx-eyebrow">Fleet</p>
             <h2 className="mt-1 font-display text-2xl font-bold tracking-tight">Your agents</h2>
           </div>
-          <span className="nx-chip">{agents.length} live</span>
+          <span className="nx-chip">{agents.filter((a) => a.status === 'active').length} live</span>
         </div>
+        {agentsError && <p className="nx-alert-error mb-4">{agentsError}</p>}
+        {agentsLoading && <p className="mb-4 text-sm text-ink-muted">Loading agents…</p>}
         <ul className="space-y-2">
           {agents.map((a) => (
             <li key={a._id}>
@@ -71,7 +85,7 @@ export default function Dashboard() {
               </div>
             </li>
           ))}
-          {agents.length === 0 && (
+          {!agentsLoading && !agentsError && agents.length === 0 && (
             <li className="border border-dashed border-line px-4 py-8 text-center text-sm text-ink-muted">
               No agents yet — adopt one from the{' '}
               <Link className="nx-link" to="/library">Library</Link> or create one in{' '}

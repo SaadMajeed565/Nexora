@@ -19,6 +19,7 @@ function getClient(credentials) {
 module.exports = {
   toolkit: 'slack',
   name: 'Read messages',
+  write: false,
   description: 'Lists recent messages in a Slack channel.',
   input: z.object({
     channel: z.string().min(1, 'A channel id is required'),

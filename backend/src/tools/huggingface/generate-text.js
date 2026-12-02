@@ -18,6 +18,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'huggingface',
   name: 'Generate text',
+  write: false,
   description: 'Generates text with a Hugging Face Inference API model.',
   input: z.object({
     model: z.string().min(1, 'A model is required'),

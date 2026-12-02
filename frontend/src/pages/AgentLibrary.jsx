@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { listLibraryAgents } from '../services/library.service';
 
@@ -7,17 +7,40 @@ const CATEGORIES = ['all', 'support', 'sales', 'scheduling', 'faq'];
 export default function AgentLibrary() {
   const [agents, setAgents] = useState([]);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [category, setCategory] = useState('all');
   const [error, setError] = useState('');
+  // F8: loading flag so "No agents match" does not flash pre-fetch.
+  const [loading, setLoading] = useState(true);
+  // F5: sequence guard — only the latest request may write state.
+  const requestSeqRef = useRef(0);
+
+  // F5: debounce the search input modestly (300 ms).
+  useEffect(() => {
+    const timer = setTimeout(() => setDebouncedSearch(search), 300);
+    return () => clearTimeout(timer);
+  }, [search]);
 
   useEffect(() => {
+    const seq = ++requestSeqRef.current;
+    setLoading(true);
     listLibraryAgents({
-      search: search || undefined,
+      search: debouncedSearch || undefined,
       category: category === 'all' ? undefined : category,
     })
-      .then(setAgents)
-      .catch(() => setError('Could not load the library.'));
-  }, [search, category]);
+      .then((loaded) => {
+        if (seq !== requestSeqRef.current) return; // out-of-order: ignore
+        setAgents(loaded);
+        setError(''); // F5: clear the banner on success
+      })
+      .catch(() => {
+        if (seq !== requestSeqRef.current) return;
+        setError('Could not load the library.');
+      })
+      .finally(() => {
+        if (seq === requestSeqRef.current) setLoading(false);
+      });
+  }, [debouncedSearch, category]);
 
   return (
     <div className="nx-page">
@@ -45,8 +68,9 @@ export default function AgentLibrary() {
         </select>
       </div>
 
+      {loading && <p className="mt-6 text-sm text-ink-muted">Loading agents…</p>}
       <div className="mt-6 grid gap-3 sm:grid-cols-2">
-        {agents.map((a) => (
+        {!loading && agents.map((a) => (
           <Link
             key={a._id}
             to={`/library/${a._id}`}
@@ -64,7 +88,7 @@ export default function AgentLibrary() {
             </p>
           </Link>
         ))}
-        {agents.length === 0 && (
+        {!loading && agents.length === 0 && (
           <p className="col-span-full border border-dashed border-line px-4 py-10 text-center text-sm text-ink-muted">
             No agents match.
           </p>

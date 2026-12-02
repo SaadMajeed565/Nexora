@@ -19,6 +19,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'shopify',
   name: 'Create product',
+  write: true,
   description: 'Creates a product in a Shopify store.',
   input: z.object({
     title: z.string().min(1, 'A product title is required'),
@@ -42,9 +43,9 @@ module.exports = {
         },
       }),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => null);
     if (!res.ok) {
-      const msg = typeof data.errors === 'string' ? data.errors : JSON.stringify(data.errors || 'unknown error');
+      const msg = data && typeof data.errors === 'string' ? data.errors : JSON.stringify((data && data.errors) || 'unknown error');
       throw new Error(`shopify: create product failed (${res.status}): ${msg}`);
     }
     return { id: data.product.id, title: data.product.title };

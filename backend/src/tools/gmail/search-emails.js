@@ -25,6 +25,7 @@ function getAuth(credentials) {
 module.exports = {
   toolkit: 'gmail',
   name: 'Search emails',
+  write: false,
   description: 'Lists inbox messages matching a search query (from, subject, unread, etc.).',
   input: z.object({
     query: z.string().min(1, 'A search query is required (e.g. "from:shop.com" or "is:unread")'),

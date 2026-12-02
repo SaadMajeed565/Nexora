@@ -28,6 +28,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'whatsapp',
   name: 'Send message',
+  write: true,
   description: 'Sends a WhatsApp text message to a customer.',
   input: z.object({
     to: z.string().min(1, 'A recipient phone number is required (country code, no +)'),
@@ -52,10 +53,10 @@ module.exports = {
         }),
       }
     );
-    const data = await res.json();
+    const data = await res.json().catch(() => null);
     if (!res.ok) {
       throw new Error(
-        `whatsapp: send failed (${res.status}): ${data.error ? data.error.message : JSON.stringify(data)}`
+        `whatsapp: send failed (${res.status}): ${data && data.error ? data.error.message : JSON.stringify(data)}`
       );
     }
     return { messageId: data.messages && data.messages[0] && data.messages[0].id };

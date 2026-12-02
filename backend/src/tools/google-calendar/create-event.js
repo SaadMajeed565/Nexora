@@ -31,6 +31,7 @@ const isoDateTime = z
 module.exports = {
   toolkit: 'google-calendar',
   name: 'Create event',
+  write: true,
   description: 'Books an appointment or a demo call on the calendar.',
   input: z.object({
     summary: z.string().min(1, 'An event title is required'),

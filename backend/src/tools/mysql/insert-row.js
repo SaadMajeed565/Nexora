@@ -48,6 +48,7 @@ const nonEmptyRecord = (message) =>
 module.exports = {
   toolkit: 'mysql',
   name: 'Insert row',
+  write: true,
   description: 'Inserts one row into a MySQL table.',
   input: z.object({
     table: z.string().min(1, 'A table name is required'),

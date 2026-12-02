@@ -31,6 +31,7 @@ async function getAccessToken(credentials) {
 module.exports = {
   toolkit: 'excel',
   name: 'Read rows',
+  write: false,
   description: 'Reads the used range of a worksheet in an Excel workbook stored in OneDrive.',
   input: z.object({
     itemId: z.string().min(1, 'A workbook item id is required'),

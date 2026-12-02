@@ -31,6 +31,7 @@ async function getCurrentUser(apiToken) {
 module.exports = {
   toolkit: 'calendly',
   name: 'List event types',
+  write: false,
   description: 'Lists the active Calendly event types of the current user.',
   input: z.object({
     limit: z.number().int().min(1).max(100).default(20),

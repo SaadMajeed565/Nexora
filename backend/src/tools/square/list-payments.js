@@ -15,6 +15,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'square',
   name: 'List payments',
+  write: false,
   description: 'Lists recent Square payments.',
   input: z.object({
     limit: z.number().int().min(1).max(100).default(20),

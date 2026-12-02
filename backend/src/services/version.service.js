@@ -14,15 +14,23 @@
 //     runs. When nothing is deployed (no deployment record, or the
 //     deployment was removed), the active version is the latest
 //     successful build.
+//   - A deployment with status 'error' runs NOTHING, so its build is
+//     NOT active (audit Area 2, F10): the active version falls back
+//     to the latest successful build, and the failed deployment's
+//     build is exposed separately as the ATTEMPTED build
+//     (attemptedBuildId), so the UI can show what was tried without
+//     claiming it is live.
 //
 // Rollback is a re-deploy of an older successful build through the
 // Module 6 runtime flow (runtime.deploy with the chosen build — the
 // same path POST /deployment { buildId } uses). It never fakes
 // success: when Docker is unavailable the runtime records the intent
 // on the Deployment (build = target, status 'error', lastError = the
-// reason) and this module lets that error propagate, so the versions
-// list afterwards honestly marks the target active with an errored
-// deployment behind it.
+// reason) and this module lets that error propagate; the versions
+// list afterwards reports the target as attemptedBuildId, not as
+// the active version. Every rollback is also a fresh deploy, so it
+// rotates the per-deployment auth token: the rollback API response
+// returns the new plaintext token exactly once, like deploy.
 const Build = require('../models/Build');
 const Deployment = require('../models/Deployment');
 const runtime = require('./runtime.service');
@@ -64,7 +72,8 @@ function toolsCount(agent, build) {
 }
 
 // The build id of the agent's active version, per the rule above.
-// Returns null when the agent has no successful build.
+// Returns null when the agent has no successful build. A deployment
+// with status 'error' is explicitly NOT active (audit Area 2, F10).
 async function getActiveBuildId(agent) {
   const builds = await successfulBuilds(agent._id);
   if (!builds.length) return null;
@@ -73,6 +82,7 @@ async function getActiveBuildId(agent) {
     deployment &&
     deployment.build &&
     deployment.status !== 'removed' &&
+    deployment.status !== 'error' &&
     builds.some((b) => String(b._id) === String(deployment.build))
   ) {
     return deployment.build;
@@ -80,12 +90,31 @@ async function getActiveBuildId(agent) {
   return builds[builds.length - 1]._id;
 }
 
+// The build an ERRORED deployment last tried to run, or null when
+// there is no errored deployment pointing at a successful build.
+// Kept separate from the active build (audit Area 2, F10) so a
+// failed deploy/rollback is visible without being claimed live.
+async function getAttemptedBuildId(agent) {
+  const deployment = await Deployment.findOne({ agent: agent._id });
+  if (!deployment || !deployment.build || deployment.status !== 'error') {
+    return null;
+  }
+  const builds = await successfulBuilds(agent._id);
+  return builds.some((b) => String(b._id) === String(deployment.build))
+    ? deployment.build
+    : null;
+}
+
 // All versions of an agent, newest version first. Each entry:
 // { version, buildId, status, createdAt, finishedAt, active,
-//   toolsCount }.
+//   toolsCount }. The result also carries attemptedBuildId (the
+// build an errored deployment tried to run, or null) alongside
+// activeBuildId — additive, so existing consumers that read only
+// { versions, activeBuildId } are unaffected.
 async function listVersions(agent) {
   const builds = await successfulBuilds(agent._id);
   const activeBuildId = await getActiveBuildId(agent);
+  const attemptedBuildId = await getAttemptedBuildId(agent);
   const versions = builds.map((build, index) => ({
     version: index + 1,
     buildId: build._id,
@@ -95,10 +124,13 @@ async function listVersions(agent) {
     active:
       activeBuildId !== null &&
       String(build._id) === String(activeBuildId),
+    attempted:
+      attemptedBuildId !== null &&
+      String(build._id) === String(attemptedBuildId),
     toolsCount: toolsCount(agent, build),
   }));
   versions.reverse();
-  return { versions, activeBuildId };
+  return { versions, activeBuildId, attemptedBuildId };
 }
 
 // Roll back an agent to one of its successful builds: re-deploy that
@@ -140,6 +172,7 @@ async function getBuildLogs(agent, { limit = 20 } = {}) {
 module.exports = {
   listVersions,
   getActiveBuildId,
+  getAttemptedBuildId,
   rollback,
   getBuildLogs,
   // internals, exported for tests

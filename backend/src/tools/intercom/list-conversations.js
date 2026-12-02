@@ -23,6 +23,7 @@ function headers(accessToken) {
 module.exports = {
   toolkit: 'intercom',
   name: 'List conversations',
+  write: false,
   description: 'Lists conversations in Intercom.',
   input: z.object({
     limit: z.number().int().min(1).max(100).default(20),

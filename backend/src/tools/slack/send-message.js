@@ -19,6 +19,7 @@ function getClient(credentials) {
 module.exports = {
   toolkit: 'slack',
   name: 'Send message',
+  write: true,
   description: 'Posts a message to a Slack channel.',
   input: z.object({
     channel: z.string().min(1, 'A channel id is required'),

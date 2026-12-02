@@ -3,6 +3,18 @@
 // opinions). Custom tools are scrutinised hardest: they are code the
 // Builder invented, so they get extra checks on top of the shared ones.
 //
+// On top of the structural checks, the Auditor is the fail-closed gate
+// on BEHAVIOUR: it consumes the Tester's result and fails the audit
+// when the Tester's behavioural stage did not run or reported failures.
+// The evidence arrives either explicitly (runAudit({ ..., testResult })
+// — the tester result object, or a bare behavioural-evidence object via
+// runAudit({ ..., behavioural })) or through the Tester's in-process
+// evidence stash, which is the channel the orchestrator's wiring
+// provides (it runs runTests and then runAudit in the same process).
+// A standalone audit with no evidence from either channel fails
+// closed: an audit that never saw the workflow execute certifies
+// nothing.
+//
 // Error-severity findings fail the stage and go back to the Builder for
 // repair; warnings are only logged.
 const fs = require('fs');
@@ -24,9 +36,18 @@ const SECRET_PATTERNS = [
 ];
 
 // Files allowed to read process.env in a generated project: the runtime
-// base's own configuration points. Tool files (catalog or custom) get
-// credentials as an argument — never from the environment.
-const ENV_ALLOWED = new Set(['src/credentials.js', 'src/server.js', 'src/model.js']);
+// base's own configuration points, plus smoke-test.js — the operator-side
+// smoke harness at the project root, which is in the same class as
+// server.js (it only passes PORT / the optional auth token through to
+// the child server it boots and never touches tool credentials). Tool
+// files (catalog or custom) get credentials as an argument — never from
+// the environment.
+const ENV_ALLOWED = new Set([
+  'src/credentials.js',
+  'src/server.js',
+  'src/model.js',
+  'smoke-test.js',
+]);
 
 // Strip // and /* */ comments (string-aware) so code checks judge the
 // CODE, not its comments: catalog tool files legitimately say "never
@@ -84,7 +105,27 @@ function listFiles(dir, base = dir) {
   return out;
 }
 
-function runAudit({ projectDir, agent, log }) {
+// Resolve the Tester's behavioural evidence for this audit, in order:
+// an explicit tester result / evidence object wins; otherwise the
+// Tester's in-process stash for this project directory (populated by
+// runTests earlier in the same process — the orchestrator's channel).
+function resolveBehaviouralEvidence(args, projectDir) {
+  if (args.testResult && args.testResult.behavioural) return args.testResult.behavioural;
+  if (args.behavioural) return args.behavioural;
+  if (args.testResult && typeof args.testResult.ran === 'boolean') return args.testResult;
+  try {
+    const tester = require('./tester');
+    if (typeof tester.getBehaviouralEvidence === 'function') {
+      return tester.getBehaviouralEvidence(projectDir);
+    }
+  } catch (e) {
+    /* no stash available — treated as absent below */
+  }
+  return null;
+}
+
+function runAudit(args) {
+  const { projectDir, agent, log } = args;
   const findings = [];
   const fail = (message) => findings.push({ stage: 'auditor', severity: 'error', message });
   const warn = (message) => findings.push({ stage: 'auditor', severity: 'warning', message });
@@ -138,7 +179,7 @@ function runAudit({ projectDir, agent, log }) {
   for (const rel of jsFiles) {
     if (ENV_ALLOWED.has(rel)) continue;
     if (/process\.env/.test(stripComments(read(rel)))) {
-      fail(`${rel} reads process.env. Only credentials.js, server.js and model.js may do that; tools receive credentials as an argument.`);
+      fail(`${rel} reads process.env. Only credentials.js, server.js, model.js and smoke-test.js may do that; tools receive credentials as an argument.`);
     }
   }
 
@@ -194,7 +235,30 @@ function runAudit({ projectDir, agent, log }) {
     }
   }
   if (files.includes('.env')) {
-    fail('The project contains a real .env file — only .env.example may be generated.');
+    if (Array.isArray(manifest.preservedFiles) && manifest.preservedFiles.includes('.env')) {
+      warn('operator .env preserved across rebuild (not generated)');
+    } else {
+      fail('The project contains a real .env file — only .env.example may be generated.');
+    }
+  }
+
+  // 6. Behavioural gate (fail closed): the audit only certifies a
+  // project whose workflow was actually executed by the Tester's
+  // behavioural stage, with no behavioural failures.
+  const evidence = resolveBehaviouralEvidence(args, projectDir);
+  if (!evidence || evidence.ran !== true) {
+    fail(
+      'No behavioural evidence from the Tester: the behavioural stage did not run (or its result was not provided to the Auditor), so this audit cannot certify that the workflow works. Failing closed.'
+    );
+  } else if (evidence.passed !== true) {
+    const reasons = (
+      Array.isArray(evidence.failures) && evidence.failures.length
+        ? evidence.failures
+        : ['the behavioural stage did not pass']
+    )
+      .slice(0, 3)
+      .join(' | ');
+    fail(`The Tester behavioural stage reported failures, so the audit fails: ${reasons}`);
   }
 
   for (const f of findings.filter((x) => x.severity === 'warning')) {

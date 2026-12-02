@@ -32,15 +32,32 @@ async function loadDeployment(req, res) {
   return deployment;
 }
 
+// A Deployment as API responses may show it: the stored token hash
+// is never exposed, and the plaintext token is never a field of the
+// deployment object itself — deploy returns it once, separately, as
+// the top-level authToken field (audit Area 5, F11).
+function publicDeployment(deployment) {
+  if (!deployment) return deployment;
+  const obj =
+    typeof deployment.toObject === 'function'
+      ? deployment.toObject()
+      : { ...deployment };
+  delete obj.authTokenHash;
+  delete obj.authToken;
+  return obj;
+}
+
 // Runtime errors carry an HTTP status (400 bad request, 503 Docker
 // unavailable) and, once a Deployment record exists, the record itself
 // — the response includes it so the UI can show status 'error' with the
-// recorded reason.
+// recorded reason. Error responses never carry a plaintext token: a
+// failed deploy's token belongs to no running container, and the next
+// successful deploy rotates it and returns the new one once.
 function sendServiceError(res, err) {
   const status = err && err.status ? err.status : 500;
   return res.status(status).json({
     error: err && err.message ? err.message : 'Something went wrong. Please try again.',
-    deployment: err && err.deployment ? err.deployment : undefined,
+    deployment: err && err.deployment ? publicDeployment(err.deployment) : undefined,
   });
 }
 
@@ -79,7 +96,14 @@ async function deploy(req, res) {
       summary: `Deployed agent ${agent.name} (build ${build._id})`,
       metadata: { buildId: String(build._id), hostPort: deployment.hostPort },
     });
-    return res.status(201).json({ deployment });
+    // The plaintext auth token is returned exactly once, here, as
+    // authToken (audit Area 5, F11). Every deploy — including a
+    // re-deploy — generates a NEW token, so a re-deploy response
+    // carries a new value and the old token stops working. No later
+    // read (GET deployment, start/stop/restart, logs) returns it;
+    // only its hash is stored on the record.
+    const authToken = deployment.authToken || null;
+    return res.status(201).json({ deployment: publicDeployment(deployment), authToken });
   } catch (err) {
     return sendServiceError(res, err);
   }
@@ -95,7 +119,7 @@ async function getDeployment(req, res, next) {
     if (deployment) {
       deployment = await runtime.syncStatus(deployment);
     }
-    return res.json({ deployment: deployment || null });
+    return res.json({ deployment: deployment ? publicDeployment(deployment) : null });
   } catch (err) {
     return next(err);
   }
@@ -129,7 +153,7 @@ async function startDeployment(req, res) {
     if (!deployment) return;
     const updated = await runtime.start(deployment);
     await recordDeploymentAction(req, deployment, 'deployment.started', 'Started');
-    return res.json({ deployment: updated });
+    return res.json({ deployment: publicDeployment(updated) });
   } catch (err) {
     return sendServiceError(res, err);
   }
@@ -141,7 +165,7 @@ async function stopDeployment(req, res) {
     if (!deployment) return;
     const updated = await runtime.stop(deployment);
     await recordDeploymentAction(req, deployment, 'deployment.stopped', 'Stopped');
-    return res.json({ deployment: updated });
+    return res.json({ deployment: publicDeployment(updated) });
   } catch (err) {
     return sendServiceError(res, err);
   }
@@ -153,7 +177,7 @@ async function restartDeployment(req, res) {
     if (!deployment) return;
     const updated = await runtime.restart(deployment);
     await recordDeploymentAction(req, deployment, 'deployment.restarted', 'Restarted');
-    return res.json({ deployment: updated });
+    return res.json({ deployment: publicDeployment(updated) });
   } catch (err) {
     return sendServiceError(res, err);
   }
@@ -167,7 +191,7 @@ async function undeploy(req, res) {
     if (!deployment) return;
     const updated = await runtime.remove(deployment);
     await recordDeploymentAction(req, deployment, 'deployment.removed', 'Removed');
-    return res.json({ deployment: updated });
+    return res.json({ deployment: publicDeployment(updated) });
   } catch (err) {
     return sendServiceError(res, err);
   }

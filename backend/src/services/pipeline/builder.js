@@ -12,6 +12,14 @@
 const { z } = require('zod');
 const { generateStructured } = require('./model');
 const catalog = require('./catalog');
+const { getGovernance } = require('../governance.service');
+
+// The toolkits governance has disabled for this agent. Disabled
+// toolkits are excluded from selection at BOTH levels and are never
+// re-added by the blueprint-hint logic (audit Area 1, F10).
+function disabledToolkitsOf(agent) {
+  return new Set(getGovernance(agent).disabledToolkits);
+}
 
 const level1Schema = z.object({
   toolkits: z.array(z.string().min(1)).min(1, 'At least one toolkit is required'),
@@ -52,14 +60,23 @@ const filesSchema = z.object({
 
 // A compact, complete picture of the agent for the model: its blueprint
 // tools and workflow are the spec the generated code must implement.
+// Every step's FULL config is included — config carries `produces`
+// (the name the step's result is stored under) and `compose`, and the
+// Builder cannot write correct handlers without seeing them (audit
+// Area 1, F1/F3). The brief also states the variable-keying rule with
+// the workflow's ACTUAL produces names, and the agent's governance.
 function agentBrief(agent) {
+  const workflow = agent.workflow || [];
   const tools = (agent.tools || [])
     .map((t) => `- "${t.name}" (toolkit hint: ${t.toolkit}) — ${t.description}`)
     .join('\n');
-  const steps = (agent.workflow || [])
+  const steps = workflow
     .map((s) => {
       const bits = [`${s.id}: ${s.name} [${s.type}]`];
       if (s.tool) bits.push(`uses tool "${s.tool}"`);
+      if (s.config && Object.keys(s.config).length) {
+        bits.push(`config: ${JSON.stringify(s.config)}`);
+      }
       if (s.next) bits.push(`next: ${s.next}`);
       if (s.branches?.length) {
         bits.push(`branches: ${s.branches.map((b) => `"${b.when}" -> ${b.goto}`).join('; ')}`);
@@ -68,13 +85,42 @@ function agentBrief(agent) {
       return `- ${bits.join(' | ')}`;
     })
     .join('\n');
+  // Variable keying, with this workflow's actual names: the runner
+  // stores each step's result under BOTH the step id and the step's
+  // `produces` name (when set); the trigger payload is stored the
+  // same way under the trigger step's id / produces name.
+  const keying = [];
+  const trigger = workflow.find((s) => s.type === 'trigger');
+  if (trigger) {
+    const triggerProduces = trigger.config && trigger.config.produces;
+    keying.push(
+      `- Trigger payload: read it as ctx.vars['${trigger.id}']` +
+        (triggerProduces ? ` or ctx.vars['${triggerProduces}']` : '') +
+        ` — an object { message, sender, ...extra fields } (message = the incoming text, sender = who sent it).`
+    );
+  }
+  for (const s of workflow) {
+    if (s.config && s.config.produces) {
+      keying.push(
+        `- Step "${s.id}" produces "${s.config.produces}": read its result as ctx.vars['${s.id}'] or ctx.vars['${s.config.produces}'].`
+      );
+    } else if (s.type !== 'trigger') {
+      keying.push(`- Step "${s.id}" declares no produces name: read its result as ctx.vars['${s.id}'].`);
+    }
+  }
+  const governance = getGovernance(agent);
+  const governanceLine = governance.disabledToolkits.length
+    ? `Governance: toolkits DISABLED for this agent (never select, use, or rely on them): ${governance.disabledToolkits.join(', ')}; writePolicy: ${governance.writePolicy}.`
+    : `Governance: no toolkits disabled; writePolicy: ${governance.writePolicy}.`;
   return [
     `Agent name: ${agent.name}`,
     `Description: ${agent.description}`,
     `Fallback behaviour: ${agent.fallback}`,
     `Triggers: ${(agent.triggers || []).join('; ') || 'a user message'}`,
+    governanceLine,
     `Blueprint tools (what the agent must be able to do):\n${tools || '- none'}`,
     `Workflow:\n${steps || '- none'}`,
+    `Variable keying (how step results are stored in ctx.vars):\n${keying.join('\n') || '- no steps'}`,
   ].join('\n');
 }
 
@@ -83,7 +129,11 @@ const LEVEL1_SYSTEM = `You are Nexora's Builder, a coding agent that assembles s
 Pick the toolkits this agent needs to do its job, based on its blueprint tools and workflow. The blueprint's own toolkit hints are a strong signal: include a hinted toolkit unless it clearly does not fit. Pick the smallest set that covers every blueprint tool. If a blueprint capability matches NO toolkit line at all, still pick the closest toolkits for the rest — the missing capability is handled as a custom tool in Level 2, so name it in "notes". Return only toolkit names exactly as written before the " — " on each line.`;
 
 async function selectToolkits(agent, log) {
-  const lines = catalog.toolkitSummaryLines();
+  const disabled = disabledToolkitsOf(agent);
+  // Governance-disabled toolkits are not even shown at Level 1.
+  const lines = catalog
+    .toolkitSummaryLines()
+    .filter((line) => !disabled.has(line.split(' — ')[0]));
   const out = await generateStructured({
     system: LEVEL1_SYSTEM,
     prompt: `${agentBrief(agent)}\n\nCatalog toolkits (one line each):\n${lines.join('\n')}`,
@@ -94,22 +144,32 @@ async function selectToolkits(agent, log) {
   const known = new Set(catalog.toolkitNames());
   const picked = [];
   for (const tk of out.toolkits) {
-    if (known.has(tk)) {
+    if (disabled.has(tk)) {
+      log('builder', `Level 1 picked toolkit "${tk}", which governance disables for this agent — ignored.`);
+    } else if (known.has(tk)) {
       if (!picked.includes(tk)) picked.push(tk);
     } else {
       log('builder', `Level 1 picked unknown toolkit "${tk}" — ignored.`);
     }
   }
   // Blueprint hints are part of the reviewed spec: never drop a hinted
-  // toolkit the model missed.
+  // toolkit the model missed — EXCEPT a governance-disabled one, which
+  // must never be force re-added (audit Area 1, F10).
   for (const t of agent.tools || []) {
-    if (t.toolkit && known.has(t.toolkit) && !picked.includes(t.toolkit)) {
-      picked.push(t.toolkit);
-      log('builder', `Level 1: added blueprint-hinted toolkit "${t.toolkit}".`);
+    if (!t.toolkit || !known.has(t.toolkit) || picked.includes(t.toolkit)) continue;
+    if (disabled.has(t.toolkit)) {
+      log('builder', `Level 1: blueprint-hinted toolkit "${t.toolkit}" is disabled by governance — NOT re-added.`);
+      continue;
     }
+    picked.push(t.toolkit);
+    log('builder', `Level 1: added blueprint-hinted toolkit "${t.toolkit}".`);
   }
   if (!picked.length) {
-    throw new Error('Builder Level 1 selected no usable toolkits.');
+    throw new Error(
+      disabled.size
+        ? 'Builder Level 1 selected no usable toolkits (governance-disabled toolkits are excluded).'
+        : 'Builder Level 1 selected no usable toolkits.'
+    );
   }
   log('builder', `Level 1 selected toolkits: ${picked.join(', ')}.`);
   return picked;
@@ -122,7 +182,17 @@ For every blueprint tool of the agent, pick the ONE catalog tool that implements
 If a blueprint capability is covered by NO catalog tool in the lists, declare it in "customTools" instead: a clear name, what it must do, and why no catalog tool covers it. Custom tools are written as code by the Builder and audited hardest, so declare one only when truly needed.`;
 
 async function selectTools(agent, toolkits, log) {
-  const details = toolkits.map((tk) => catalog.toolkitDetail(tk)).join('\n\n');
+  const disabled = disabledToolkitsOf(agent);
+  // Belt and braces: even if a caller passes a governance-disabled
+  // toolkit in, it is never detailed to the model or picked below.
+  const allowedToolkits = (toolkits || []).filter((tk) => {
+    if (disabled.has(tk)) {
+      log('builder', `Level 2: toolkit "${tk}" is disabled by governance — excluded from selection.`);
+      return false;
+    }
+    return true;
+  });
+  const details = allowedToolkits.map((tk) => catalog.toolkitDetail(tk)).join('\n\n');
   const out = await generateStructured({
     system: LEVEL2_SYSTEM,
     prompt: `${agentBrief(agent)}\n\nAvailable catalog tools (only the Level 1 toolkits):\n\n${details}`,
@@ -133,6 +203,10 @@ async function selectTools(agent, toolkits, log) {
   const picked = [];
   const seen = new Set();
   for (const pick of out.tools || []) {
+    if (disabled.has(pick.toolkit)) {
+      log('builder', `Level 2 picked tool "${pick.toolkit}/${pick.name}" from a governance-disabled toolkit — discarded.`);
+      continue;
+    }
     const entry = catalog.findTool(pick.toolkit, pick.name);
     if (!entry) {
       log('builder', `Level 2 picked unknown tool "${pick.toolkit}/${pick.name}" — discarded.`);
@@ -173,6 +247,16 @@ const RUNTIME_CONTRACT = `The generated project is a standalone Node.js (CommonJ
      - A DECISION step handler may return { goto: "<step id>" } to choose the branch.
    Keep handlers small and defensive: wrap risky work in try/catch and fall back to the default behaviour.
 
+VARIABLE KEYING — read earlier results ONLY these ways:
+(a) Step results: the runner stores each step's result under BOTH keys — ctx.vars['<step id>'] and, when the step's config declares one, ctx.vars['<produces name>']. The brief's "Variable keying" section lists this workflow's actual step ids and produces names; reference ONLY those keys. Reading any other ctx.vars key yields undefined and silently takes error branches.
+(b) Trigger payload: the payload that fired the workflow is stored under ctx.vars['<trigger step id>'] and ctx.vars['<trigger produces name>'] (the trigger step's config.produces, when set). Its shape is { message, sender, ...extra fields }: message is the incoming text, sender identifies who sent it. Reply/recipient values come from there — never invent a fallback recipient.
+
+COMPOSING OUTGOING MESSAGES:
+(c) A tool step that sends a user-facing message (chat, email, SMS, WhatsApp, ...) MUST carry config.compose = { field: '<the tool input field that holds the message text>', instruction?: '<optional guidance>' } in its step config: the runner then uses the model to compose that field's text from the conversation and earlier step results BEFORE the tool runs. "compose" and "produces" are reserved config keys, not tool inputs. Handlers must NOT build user-facing text from raw tool results, and using JSON.stringify of a tool result as user-facing text is FORBIDDEN.
+
+DECISION ROUTING:
+(d) A decision step handler must NOT implement semantic routing with keyword/string matching (no includes()/indexOf()/regex tests against the message text to pick a branch). Semantic routing is the model's job: return no goto (return undefined or {}) and let the model decide. Handlers may only do structural / data-shaping work (reading vars, reshaping values, checking that a value exists).
+
 2. One file per declared custom tool, at "src/tools/<file>" where <file> is given for each custom tool below. A custom tool file follows the catalog contract EXACTLY:
    - CommonJS, self-contained: only its own npm SDK (if any), zod, and Node built-ins. No relative requires, no Nexora imports.
    - Never reads process.env, never hardcodes any credential or key.
@@ -184,7 +268,13 @@ Rules for ALL files: real JavaScript, no placeholders, no TODOs, no secrets or A
 
 function selectionBrief(selection) {
   const cat = selection.catalogTools
-    .map((t) => `- "${t.name}" (toolkit: ${t.toolkit}) — ${t.description}${t.serves ? ` [implements blueprint tool "${t.serves}"]` : ''}`)
+    .map((t) => {
+      const fields =
+        t.inputs && t.inputs.length
+          ? ` | inputs: ${t.inputs.map((f) => `${f.name}: ${f.type} (${f.required ? 'required' : 'optional'})`).join(', ')}`
+          : '';
+      return `- "${t.name}" (toolkit: ${t.toolkit}) — ${t.description}${fields}${t.serves ? ` [implements blueprint tool "${t.serves}"]` : ''}`;
+    })
     .join('\n');
   const custom = selection.customTools
     .map((c) => `- "${c.name}" at src/tools/${c.file} — ${c.description} (why custom: ${c.reason})`)

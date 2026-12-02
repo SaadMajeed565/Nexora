@@ -32,6 +32,7 @@ async function getAccessToken({ accountId, clientId, clientSecret }) {
 module.exports = {
   toolkit: 'zoom',
   name: 'Delete meeting',
+  write: true,
   description: 'Deletes a Zoom meeting.',
   input: z.object({
     meetingId: z.string().min(1, 'A meeting ID is required'),

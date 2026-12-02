@@ -18,6 +18,7 @@ function authHeader({ apiKey }) {
 module.exports = {
   toolkit: 'freshdesk',
   name: 'Get ticket',
+  write: false,
   description: 'Gets a single Freshdesk ticket by ID.',
   input: z.object({
     ticketId: z.number().int().positive('A ticket ID is required'),

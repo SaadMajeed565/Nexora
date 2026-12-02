@@ -18,7 +18,7 @@ const DEPLOYMENT_STATUS = {
   removed: { word: 'Removed', dot: 'bg-ink-muted/40' },
 };
 
-export default function DeploymentPanel({ agentId }) {
+export default function DeploymentPanel({ agentId, refreshSignal, onRefresh }) {
   const [deployment, setDeployment] = useState(null);
   const [loading, setLoading] = useState(true);
   const [action, setAction] = useState('');
@@ -29,6 +29,7 @@ export default function DeploymentPanel({ agentId }) {
   const [logsLoading, setLogsLoading] = useState(false);
 
   // Show the current deployment for this agent, if there is one.
+  // F1: refetch when the shared refresh signal changes.
   useEffect(() => {
     let cancelled = false;
     getDeployment(agentId)
@@ -44,7 +45,7 @@ export default function DeploymentPanel({ agentId }) {
     return () => {
       cancelled = true;
     };
-  }, [agentId]);
+  }, [agentId, refreshSignal]);
 
   // While a deployment is building or starting, poll it every 2 seconds
   // until it settles. The cleanup stops polling when it ends or the panel
@@ -73,6 +74,7 @@ export default function DeploymentPanel({ agentId }) {
     try {
       const created = await deployAgent(agentId);
       setDeployment(created || null);
+      if (onRefresh) onRefresh();
     } catch (err) {
       // Docker-unavailable (503): the service attaches the error deployment
       // so its status / lastError render like any other deployment.
@@ -92,6 +94,7 @@ export default function DeploymentPanel({ agentId }) {
     try {
       const updated = await fn(agentId);
       setDeployment(updated || null);
+      if (onRefresh) onRefresh();
     } catch (err) {
       if (err.deployment) setDeployment(err.deployment);
       setError(err.response?.data?.error || err.message || fallback);

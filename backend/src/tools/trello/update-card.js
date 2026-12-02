@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'trello',
   name: 'Update card',
+  write: true,
   description: 'Updates a Trello card (name, description, or archive state).',
   input: z
     .object({

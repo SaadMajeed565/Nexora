@@ -16,6 +16,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'asana',
   name: 'Create task',
+  write: true,
   description: 'Creates a task in an Asana project.',
   input: z.object({
     projectId: z.string().min(1, 'A project ID is required'),

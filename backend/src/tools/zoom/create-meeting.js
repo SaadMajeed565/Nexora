@@ -32,6 +32,7 @@ async function getAccessToken({ accountId, clientId, clientSecret }) {
 module.exports = {
   toolkit: 'zoom',
   name: 'Create meeting',
+  write: true,
   description: 'Creates a Zoom meeting for the account owner.',
   input: z.object({
     topic: z.string().min(1, 'A meeting topic is required'),

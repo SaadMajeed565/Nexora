@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'notion',
   name: 'Append text',
+  write: true,
   description: 'Appends a paragraph of text to a Notion page.',
   input: z.object({
     pageId: z.string().min(1, 'A page id is required'),

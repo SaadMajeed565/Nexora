@@ -43,21 +43,35 @@ async function loadOwnedAgent(req, res) {
   return agent;
 }
 
-const ACCEPTED_MIMES = new Set([
-  'application/pdf',
-  'text/plain',
-  'text/markdown',
-  'text/x-markdown',
-]);
-const ACCEPTED_EXTENSIONS = ['.pdf', '.txt', '.md', '.markdown'];
+// File-type agreement (audit Area 2 F13): the client-supplied MIME
+// type and the filename extension must AGREE on the file kind — the
+// old "either signal matches" check let a non-PDF named *.pdf (or a
+// PDF claiming to be text) straight through to the parser. Markdown
+// files are commonly served as text/plain, so .md/.markdown accept
+// that MIME as their kind too.
+function kindFromExtension(name) {
+  if (name.endsWith('.pdf')) return 'pdf';
+  if (name.endsWith('.txt')) return 'txt';
+  if (name.endsWith('.md') || name.endsWith('.markdown')) return 'md';
+  return null;
+}
+
+function kindFromMime(type) {
+  if (type === 'application/pdf') return 'pdf';
+  if (type === 'text/plain') return 'txt';
+  if (type === 'text/markdown' || type === 'text/x-markdown') return 'md';
+  return null;
+}
 
 function isAcceptedFile(file) {
   const type = String(file.mimetype || '').toLowerCase();
   const name = String(file.originalname || '').toLowerCase();
-  return (
-    ACCEPTED_MIMES.has(type) ||
-    ACCEPTED_EXTENSIONS.some((ext) => name.endsWith(ext))
-  );
+  const extKind = kindFromExtension(name);
+  const mimeKind = kindFromMime(type);
+  if (!extKind || !mimeKind) return false;
+  if (extKind === mimeKind) return true;
+  // A Markdown file declared as plain text is the same kind in practice.
+  return extKind === 'md' && mimeKind === 'txt';
 }
 
 const upload = multer({
@@ -103,14 +117,45 @@ async function uploadDocument(req, res, next) {
     if (!req.file) {
       return res.status(400).json({ error: 'A file is required.' });
     }
-    const document = await knowledgeService.ingestDocument({
-      agent,
-      ownerId: req.user._id,
-      filename: req.file.originalname,
-      mime: req.file.mimetype,
-      size: req.file.size,
-      buffer: req.file.buffer,
-    });
+    // PDF magic bytes (audit Area 2 F13): a file claiming to be a PDF
+    // must actually start with the %PDF- signature — MIME and extension
+    // are both client-controlled, the bytes are not so easily faked.
+    const isPdfUpload =
+      kindFromExtension(String(req.file.originalname || '').toLowerCase()) ===
+      'pdf';
+    if (isPdfUpload) {
+      const head = req.file.buffer
+        ? req.file.buffer.subarray(0, 5).toString('latin1')
+        : '';
+      if (head !== '%PDF-') {
+        return res.status(400).json({
+          error:
+            'Invalid PDF file: the uploaded file does not start with a PDF signature (%PDF-). Please upload a real PDF.',
+        });
+      }
+    }
+    let document;
+    try {
+      document = await knowledgeService.ingestDocument({
+        agent,
+        ownerId: req.user._id,
+        filename: req.file.originalname,
+        mime: req.file.mimetype,
+        size: req.file.size,
+        buffer: req.file.buffer,
+      });
+    } catch (err) {
+      // A corrupt PDF makes pdf-parse throw an error with no status;
+      // that is the uploader's bad file, not a server fault — surface
+      // it as a named 400 instead of falling through to the 500
+      // handler (audit Area 2 F13).
+      if (isPdfUpload && !(err && err.status)) {
+        return res.status(400).json({
+          error: `Could not parse that PDF file (${err && err.message ? err.message : 'invalid PDF'}). The file may be corrupt or not a real PDF.`,
+        });
+      }
+      throw err;
+    }
     await recordAudit({
       owner: req.user._id,
       action: 'knowledge.uploaded',

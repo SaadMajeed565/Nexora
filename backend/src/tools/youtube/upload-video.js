@@ -26,6 +26,7 @@ function getAuth(credentials) {
 module.exports = {
   toolkit: 'youtube',
   name: 'Upload video',
+  write: true,
   description: 'Uploads a video (base64 content) to the authenticated user\'s YouTube channel.',
   input: z.object({
     title: z.string().min(1, 'A title is required'),

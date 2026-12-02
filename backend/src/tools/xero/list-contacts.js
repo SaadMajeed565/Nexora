@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'xero',
   name: 'List contacts',
+  write: false,
   description: 'Lists contacts from Xero.',
   input: z.object({
     limit: z.number().int().min(1).max(100).default(20),

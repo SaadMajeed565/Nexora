@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'notion',
   name: 'Create page',
+  write: true,
   description: 'Creates a Notion page in a database or under another page.',
   input: z.object({
     parentId: z.string().min(1, 'A parent id is required'),

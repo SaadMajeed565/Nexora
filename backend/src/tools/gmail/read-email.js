@@ -52,6 +52,7 @@ function headerValue(headers, name) {
 module.exports = {
   toolkit: 'gmail',
   name: 'Read email',
+  write: false,
   description: 'Reads the full body of one email, with its sender, subject and date.',
   input: z.object({
     messageId: z.string().min(1, 'A message id is required'),

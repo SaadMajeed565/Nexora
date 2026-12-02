@@ -34,16 +34,47 @@ async function recordBuildFinish(build, agent) {
 const MAX_REPAIR_ROUNDS = 2;
 
 async function runBuild(buildId) {
-  const build = await Build.findById(buildId);
-  if (!build) return;
-  const agent = await Agent.findById(build.agent);
-  if (!agent) {
-    build.status = 'failed';
-    build.error = 'The agent for this build no longer exists.';
-    build.finishedAt = new Date();
-    await build.save();
-    return;
-  }
+  // Audit Area 1 F11: the Build/Agent lookups live INSIDE the error
+  // handling (the outer try below). Previously they ran before any try
+  // block, so a database error there stranded the record in 'queued'
+  // forever — no failure was ever recorded.
+  let build = null;
+  try {
+    build = await Build.findById(buildId);
+    if (!build) return;
+    // Terminal-state guard: BullMQ retries (attempts/backoff in
+    // queue.js) and duplicate enqueues must never re-run a build that
+    // already finished — its outcome is recorded and final.
+    if (build.status === 'succeeded' || build.status === 'failed') return;
+    // Per-agent build lock: two builds of one agent share a
+    // deterministic projectDir and assembly starts by wiping it, so
+    // they must never run at once. The simpler correct behaviour is to
+    // fail the newcomer fast with the reason named (rather than queue
+    // it invisibly); the user can start it again when the active build
+    // finishes. In the in-process fallback the chain is serialized, so
+    // this only fires under BullMQ or a genuinely concurrent dispatch.
+    const activeBuild = await Build.findOne({
+      agent: build.agent,
+      status: 'running',
+      _id: { $ne: build._id },
+    }).select('_id');
+    if (activeBuild) {
+      build.status = 'failed';
+      build.error =
+        `Another build (${activeBuild._id}) for this agent is already running. ` +
+        'Only one build per agent may run at a time — start this build again once it finishes.';
+      build.finishedAt = new Date();
+      await build.save();
+      return;
+    }
+    const agent = await Agent.findById(build.agent);
+    if (!agent) {
+      build.status = 'failed';
+      build.error = 'The agent for this build no longer exists.';
+      build.finishedAt = new Date();
+      await build.save();
+      return;
+    }
 
   const log = async (stage, message) => {
     build.log.push({ at: new Date(), stage, message });
@@ -208,6 +239,27 @@ async function runBuild(buildId) {
     await build.save();
     await recordBuildFinish(build, agent);
     await log('pipeline', `Build failed: ${err.message}`);
+  }
+  } catch (outerErr) {
+    // The failure happened in the lookup phase (or while recording a
+    // failure): best-effort, mark the build failed so it is never left
+    // stranded in queued/running (audit Area 1 F11). If even this save
+    // fails there is nothing more this process can do — the server's
+    // startup sweep will reconcile the record on the next boot.
+    try {
+      const stuck = build || (await Build.findById(buildId));
+      if (stuck && stuck.status !== 'succeeded' && stuck.status !== 'failed') {
+        stuck.status = 'failed';
+        stuck.error = `Build failed before it could run: ${outerErr.message}`;
+        stuck.finishedAt = new Date();
+        await stuck.save();
+      }
+    } catch (markErr) {
+      console.error(
+        `Could not mark build ${buildId} as failed (${outerErr.message}):`,
+        markErr.message
+      );
+    }
   }
 }
 

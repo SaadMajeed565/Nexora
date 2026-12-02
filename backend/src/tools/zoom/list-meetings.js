@@ -32,6 +32,7 @@ async function getAccessToken({ accountId, clientId, clientSecret }) {
 module.exports = {
   toolkit: 'zoom',
   name: 'List meetings',
+  write: false,
   description: 'Lists scheduled Zoom meetings for the account owner.',
   input: z.object({
     limit: z.number().int().min(1).max(100).default(20),

@@ -19,6 +19,7 @@ function getClient(credentials) {
 module.exports = {
   toolkit: 'openai',
   name: 'Create embedding',
+  write: false,
   description: 'Creates an embedding vector for text with an OpenAI model.',
   input: z.object({
     text: z.union([

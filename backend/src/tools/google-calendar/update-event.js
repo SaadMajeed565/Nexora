@@ -31,6 +31,7 @@ const isoDateTime = z
 module.exports = {
   toolkit: 'google-calendar',
   name: 'Update or cancel event',
+  write: true,
   description: 'Reschedules an event (update) or cancels it (cancel).',
   input: z.object({
     eventId: z.string().min(1, 'An event id is required'),

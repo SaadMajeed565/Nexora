@@ -25,6 +25,7 @@ function getAuth(credentials) {
 module.exports = {
   toolkit: 'youtube',
   name: 'List channel videos',
+  write: false,
   description: 'Lists videos on the authenticated user\'s YouTube channel.',
   input: z.object({
     limit: z.number().int().min(1).max(50).optional().default(20),

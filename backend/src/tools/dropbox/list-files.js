@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'dropbox',
   name: 'List files',
+  write: false,
   description: 'Lists files and folders in a Dropbox folder.',
   input: z.object({
     path: z.string().default(''),

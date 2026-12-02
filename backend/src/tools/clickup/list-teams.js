@@ -16,6 +16,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'clickup',
   name: 'List teams',
+  write: false,
   description: 'Lists the ClickUp teams (workspaces) the token can access.',
   input: z.object({}),
   run: async (credentials) => {

@@ -24,6 +24,7 @@ function getClient(credentials) {
 module.exports = {
   toolkit: 's3',
   name: 'List files',
+  write: false,
   description: 'Lists files in an S3 bucket, optionally under a key prefix.',
   input: z.object({
     bucket: z.string().min(1, 'A bucket name is required'),

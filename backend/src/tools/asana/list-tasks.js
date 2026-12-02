@@ -20,6 +20,7 @@ function errorMessage(data) {
 module.exports = {
   toolkit: 'asana',
   name: 'List tasks',
+  write: false,
   description: 'Lists the tasks of one Asana project.',
   input: z.object({
     projectId: z.string().min(1, 'A project ID is required'),

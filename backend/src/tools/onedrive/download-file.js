@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'onedrive',
   name: 'Download file',
+  write: false,
   description: 'Downloads a file from OneDrive and returns its contents as base64.',
   input: z.object({
     itemId: z.string().min(1, 'An item ID is required'),

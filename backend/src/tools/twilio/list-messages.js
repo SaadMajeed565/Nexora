@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'twilio',
   name: 'List messages',
+  write: false,
   description: 'Lists recent SMS messages on the Twilio account.',
   input: z.object({
     limit: z.number().int().min(1).max(100).optional().default(20),

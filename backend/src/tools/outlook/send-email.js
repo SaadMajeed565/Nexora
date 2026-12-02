@@ -31,6 +31,7 @@ async function getAccessToken(credentials) {
 module.exports = {
   toolkit: 'outlook',
   name: 'Send email',
+  write: true,
   description: 'Sends an email from the Outlook mailbox.',
   input: z.object({
     to: z.string().email('A valid recipient email is required'),

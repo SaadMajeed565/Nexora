@@ -10,6 +10,7 @@ const { z } = require('zod');
 module.exports = {
   toolkit: 'pdf',
   name: 'Generate PDF',
+  write: false,
   description: 'Generates a simple PDF document from text and returns it base64-encoded.',
   input: z.object({
     title: z.string().optional(),

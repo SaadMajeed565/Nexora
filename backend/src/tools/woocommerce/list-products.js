@@ -20,6 +20,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'woocommerce',
   name: 'List products',
+  write: false,
   description: 'Lists products in a WooCommerce store.',
   input: z.object({
     perPage: z.number().int().min(1).max(100).optional().default(20),
@@ -34,9 +35,9 @@ module.exports = {
         'Content-Type': 'application/json',
       },
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => null);
     if (!res.ok) {
-      const msg = data.message || 'unknown error';
+      const msg = (data && data.message) || 'unknown error';
       throw new Error(`woocommerce: list products failed (${res.status}): ${msg}`);
     }
     const products = (Array.isArray(data) ? data : []).map((p) => ({

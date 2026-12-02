@@ -45,6 +45,7 @@ function whereClause(filter) {
 module.exports = {
   toolkit: 'mysql',
   name: 'Find rows',
+  write: false,
   description: 'Finds rows in a MySQL table matching a filter.',
   input: z.object({
     table: z.string().min(1, 'A table name is required'),

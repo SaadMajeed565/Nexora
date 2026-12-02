@@ -47,6 +47,7 @@ function whereClause(filter, startAt) {
 module.exports = {
   toolkit: 'postgresql',
   name: 'Find rows',
+  write: false,
   description: 'Finds rows in a PostgreSQL table matching a filter.',
   input: z.object({
     table: z.string().min(1, 'A table name is required'),

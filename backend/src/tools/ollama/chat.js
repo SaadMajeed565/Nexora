@@ -15,6 +15,7 @@ function getBaseUrl(credentials) {
 module.exports = {
   toolkit: 'ollama',
   name: 'Chat',
+  write: false,
   description: 'Runs a chat completion with a local Ollama model.',
   input: z.object({
     model: z.string().min(1, 'A model is required'),

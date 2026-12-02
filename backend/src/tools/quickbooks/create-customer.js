@@ -15,6 +15,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'quickbooks',
   name: 'Create customer',
+  write: true,
   description: 'Creates a customer in QuickBooks.',
   input: z.object({
     displayName: z.string().min(1, 'A display name is required'),

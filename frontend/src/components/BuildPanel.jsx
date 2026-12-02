@@ -29,13 +29,15 @@ function formatTime(at) {
   return Number.isNaN(date.getTime()) ? String(at) : date.toLocaleTimeString();
 }
 
-export default function BuildPanel({ agentId }) {
+export default function BuildPanel({ agentId, refreshSignal, onRefresh }) {
   const [build, setBuild] = useState(null);
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState('');
   const logRef = useRef(null);
+  const prevStatusRef = useRef(null);
 
   // Show the latest build for this agent, if there is one.
+  // F1: refetch when the shared refresh signal changes.
   useEffect(() => {
     let cancelled = false;
     listBuilds(agentId)
@@ -48,7 +50,7 @@ export default function BuildPanel({ agentId }) {
     return () => {
       cancelled = true;
     };
-  }, [agentId]);
+  }, [agentId, refreshSignal]);
 
   // While a build is queued or running, poll it every 2 seconds until it
   // finishes. The cleanup stops polling when it ends or the panel unmounts.
@@ -58,11 +60,23 @@ export default function BuildPanel({ agentId }) {
     if (!buildId || (buildStatus !== 'queued' && buildStatus !== 'running')) return undefined;
     const timer = setInterval(() => {
       getBuild(buildId)
-        .then(setBuild)
+        .then((updated) => {
+          setBuild(updated);
+          // F1: when a build reaches a terminal state, bump the shared
+          // signal so Versions/Deployment (and the other panels) refetch.
+          if (
+            updated &&
+            (updated.status === 'succeeded' || updated.status === 'failed') &&
+            prevStatusRef.current !== updated.status
+          ) {
+            prevStatusRef.current = updated.status;
+            if (onRefresh) onRefresh();
+          }
+        })
         .catch(() => {});
     }, 2000);
     return () => clearInterval(timer);
-  }, [buildId, buildStatus]);
+  }, [buildId, buildStatus, onRefresh]);
 
   // Keep the log scrolled to the newest line.
   useEffect(() => {
@@ -79,6 +93,7 @@ export default function BuildPanel({ agentId }) {
     try {
       const created = await startBuild(agentId);
       setBuild(created);
+      if (onRefresh) onRefresh();
     } catch (err) {
       setError(err.response?.data?.error || err.message || 'Could not start the build.');
     } finally {

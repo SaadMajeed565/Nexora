@@ -50,6 +50,7 @@ const nonEmptyRecord = (message) =>
 module.exports = {
   toolkit: 'postgresql',
   name: 'Update rows',
+  write: true,
   description: 'Updates rows in a PostgreSQL table that match a filter.',
   input: z.object({
     table: z.string().min(1, 'A table name is required'),

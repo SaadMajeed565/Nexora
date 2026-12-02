@@ -5,9 +5,14 @@ import { listBlueprints, deleteBlueprint } from '../services/blueprint.service';
 export default function Blueprints() {
   const [blueprints, setBlueprints] = useState([]);
   const [error, setError] = useState('');
+  // F8: loading flag so the empty state does not flash pre-fetch.
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    listBlueprints().then(setBlueprints).catch(() => setError('Could not load blueprints.'));
+    listBlueprints()
+      .then(setBlueprints)
+      .catch(() => setError('Could not load blueprints.'))
+      .finally(() => setLoading(false));
   }, []);
 
   async function handleDelete(id) {
@@ -32,8 +37,9 @@ export default function Blueprints() {
 
       {error && <p className="nx-alert-error mt-6">{error}</p>}
 
+      {loading && <p className="mt-8 text-sm text-ink-muted">Loading blueprints…</p>}
       <ul className="mt-8 space-y-2">
-        {blueprints.map((b) => (
+        {!loading && blueprints.map((b) => (
           <li key={b._id} className="nx-row items-start sm:items-center">
             <div className="min-w-0 flex-1">
               <Link className="font-display text-lg font-bold tracking-tight text-ink hover:text-signal" to={`/blueprints/${b._id}`}>
@@ -47,7 +53,7 @@ export default function Blueprints() {
             </button>
           </li>
         ))}
-        {blueprints.length === 0 && (
+        {!loading && blueprints.length === 0 && (
           <li className="border border-dashed border-line px-4 py-10 text-center text-sm text-ink-muted">
             No blueprints yet — create one in{' '}
             <Link className="nx-link" to="/studio">Prompt Studio</Link>.

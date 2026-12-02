@@ -19,7 +19,7 @@ function formatSize(bytes) {
   return `${(size / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export default function KnowledgeBasePanel({ agentId }) {
+export default function KnowledgeBasePanel({ agentId, refreshSignal, onRefresh }) {
   const [documents, setDocuments] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -29,6 +29,7 @@ export default function KnowledgeBasePanel({ agentId }) {
   const [deletingId, setDeletingId] = useState('');
   const fileInputRef = useRef(null);
 
+  // F1: refetch when the shared refresh signal changes.
   useEffect(() => {
     let cancelled = false;
     listDocuments(agentId)
@@ -44,7 +45,7 @@ export default function KnowledgeBasePanel({ agentId }) {
     return () => {
       cancelled = true;
     };
-  }, [agentId]);
+  }, [agentId, refreshSignal]);
 
   async function handleUpload() {
     if (uploading) return;
@@ -61,6 +62,7 @@ export default function KnowledgeBasePanel({ agentId }) {
       setFile(null);
       if (fileInputRef.current) fileInputRef.current.value = '';
       setNotice(`Uploaded ${document.filename} — this agent can now answer from it.`);
+      if (onRefresh) onRefresh();
     } catch (err) {
       setError(err.response?.data?.error || err.message || 'Could not upload that file.');
     } finally {
@@ -80,6 +82,7 @@ export default function KnowledgeBasePanel({ agentId }) {
       await deleteDocument(agentId, doc._id);
       setDocuments((current) => current.filter((d) => d._id !== doc._id));
       setNotice(`Deleted ${doc.filename}.`);
+      if (onRefresh) onRefresh();
     } catch (err) {
       setError(err.response?.data?.error || err.message || 'Could not delete that document.');
     } finally {
@@ -106,7 +109,7 @@ export default function KnowledgeBasePanel({ agentId }) {
         <input
           ref={fileInputRef}
           type="file"
-          accept=".pdf,.txt,.md"
+          accept=".pdf,.txt,.md,.markdown"
           onChange={(e) => {
             setError('');
             setNotice('');

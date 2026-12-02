@@ -20,6 +20,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'zoho',
   name: 'Create record',
+  write: true,
   description: 'Creates a record in a Zoho CRM module such as Leads, Contacts or Deals.',
   input: z.object({
     module: z.string().min(1, 'A module name is required'),

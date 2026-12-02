@@ -16,6 +16,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'square',
   name: 'Refund payment',
+  write: true,
   description: 'Refunds a Square payment, in full or in part.',
   input: z.object({
     paymentId: z.string().min(1, 'A payment ID is required'),

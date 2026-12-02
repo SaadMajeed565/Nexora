@@ -16,6 +16,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'clickup',
   name: 'Update task',
+  write: true,
   description: 'Updates a ClickUp task (name or status).',
   input: z.object({
     taskId: z.string().min(1, 'A task ID is required'),

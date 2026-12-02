@@ -36,6 +36,7 @@ async function mondayQuery(apiToken, action, query, variables) {
 module.exports = {
   toolkit: 'monday',
   name: 'List items',
+  write: false,
   description: 'Lists the items of one Monday.com board.',
   input: z.object({
     boardId: z.string().min(1, 'A board ID is required'),

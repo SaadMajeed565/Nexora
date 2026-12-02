@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'sendgrid',
   name: 'List lists',
+  write: false,
   description: 'Lists SendGrid Marketing contact lists.',
   input: z.object({}),
   run: async (credentials) => {

@@ -22,6 +22,7 @@ function authHeader({ username, appPassword }) {
 module.exports = {
   toolkit: 'wordpress',
   name: 'Update post',
+  write: true,
   description: 'Updates the title, content or status of a WordPress post.',
   input: z.object({
     postId: z.number().int().positive('A post ID is required'),

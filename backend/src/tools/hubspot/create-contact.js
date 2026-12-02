@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'hubspot',
   name: 'Create contact',
+  write: true,
   description: 'Creates a contact in HubSpot.',
   input: z.object({
     email: z.string().email('A valid email is required'),
@@ -38,9 +39,9 @@ module.exports = {
         },
       }),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => null);
     if (!res.ok) {
-      throw new Error(`hubspot: create contact failed (${res.status}): ${data.message || 'unknown error'}`);
+      throw new Error(`hubspot: create contact failed (${res.status}): ${(data && data.message) || 'unknown error'}`);
     }
     return {
       id: data.id,

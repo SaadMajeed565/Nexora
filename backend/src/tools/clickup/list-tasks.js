@@ -16,6 +16,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'clickup',
   name: 'List tasks',
+  write: false,
   description: 'Lists the tasks of one ClickUp list (first page).',
   input: z.object({
     listId: z.string().min(1, 'A list ID is required'),

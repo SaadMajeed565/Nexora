@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'pipedrive',
   name: 'Create person',
+  write: true,
   description: 'Creates a person (contact) in Pipedrive.',
   input: z.object({
     name: z.string().min(1, 'A name is required'),
@@ -33,9 +34,9 @@ module.exports = {
         ...(input.phone ? { phone: [{ value: input.phone, primary: true }] } : {}),
       }),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => null);
     if (!res.ok) {
-      throw new Error(`pipedrive: create person failed (${res.status}): ${data.error || 'unknown error'}`);
+      throw new Error(`pipedrive: create person failed (${res.status}): ${(data && data.error) || 'unknown error'}`);
     }
     return {
       id: data.data.id,

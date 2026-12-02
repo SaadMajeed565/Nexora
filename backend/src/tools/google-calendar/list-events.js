@@ -25,6 +25,7 @@ function getAuth(credentials) {
 module.exports = {
   toolkit: 'google-calendar',
   name: 'List events',
+  write: false,
   description: 'Lists events in a time range (use it to check free slots).',
   input: z.object({
     timeMin: z

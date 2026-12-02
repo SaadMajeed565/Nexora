@@ -19,6 +19,7 @@ function getClient(credentials) {
 module.exports = {
   toolkit: 'openai',
   name: 'Transcribe audio',
+  write: false,
   description: 'Transcribes a base64-encoded audio file to text with Whisper.',
   input: z.object({
     contentBase64: z.string().min(1, 'Base64-encoded audio content is required'),

@@ -22,6 +22,7 @@ function blockText(block) {
 module.exports = {
   toolkit: 'notion',
   name: 'Read page',
+  write: false,
   description: 'Reads a Notion page as plain text.',
   input: z.object({
     pageId: z.string().min(1, 'A page id is required'),

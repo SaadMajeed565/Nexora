@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'pipedrive',
   name: 'Search deals',
+  write: false,
   description: 'Searches Pipedrive deals by a term.',
   input: z.object({
     term: z.string().min(1, 'A search term is required'),
@@ -26,9 +27,9 @@ module.exports = {
         method: 'GET',
       }
     );
-    const data = await res.json();
+    const data = await res.json().catch(() => null);
     if (!res.ok) {
-      throw new Error(`pipedrive: search deals failed (${res.status}): ${data.error || 'unknown error'}`);
+      throw new Error(`pipedrive: search deals failed (${res.status}): ${(data && data.error) || 'unknown error'}`);
     }
     const deals = ((data.data && data.data.items) || []).map((i) => ({
       id: i.item.id,

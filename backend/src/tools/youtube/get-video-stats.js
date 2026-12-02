@@ -25,6 +25,7 @@ function getAuth(credentials) {
 module.exports = {
   toolkit: 'youtube',
   name: 'Get video stats',
+  write: false,
   description: 'Returns view, like and comment counts for a YouTube video.',
   input: z.object({
     videoId: z.string().min(1, 'A video id is required'),

@@ -19,6 +19,7 @@ function getClient(credentials) {
 module.exports = {
   toolkit: 'openai',
   name: 'Chat completion',
+  write: false,
   description: 'Runs a chat completion with an OpenAI model.',
   input: z.object({
     model: z.string().min(1, 'A model is required').optional().default('gpt-4o-mini'),

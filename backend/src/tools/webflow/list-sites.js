@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'webflow',
   name: 'List sites',
+  write: false,
   description: 'Lists Webflow sites accessible with the API token.',
   input: z.object({}),
   run: async (credentials) => {

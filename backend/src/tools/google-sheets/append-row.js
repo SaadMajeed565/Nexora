@@ -25,6 +25,7 @@ function getAuth(credentials) {
 module.exports = {
   toolkit: 'google-sheets',
   name: 'Append row',
+  write: true,
   description: 'Adds a row at the end of a sheet.',
   input: z.object({
     spreadsheetId: z.string().min(1, 'A spreadsheet id is required'),

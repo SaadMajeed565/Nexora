@@ -16,6 +16,7 @@ const MAX_BODY_CHARS = 50000;
 module.exports = {
   toolkit: 'http',
   name: 'Make request',
+  write: true,
   description: 'Makes an HTTP request to any REST API and returns the status and body.',
   input: z.object({
     method: z

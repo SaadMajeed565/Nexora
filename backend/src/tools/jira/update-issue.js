@@ -20,6 +20,7 @@ const adf = (text) => ({
 module.exports = {
   toolkit: 'jira',
   name: 'Update issue',
+  write: true,
   description: 'Updates a Jira issue (summary or description).',
   input: z
     .object({

@@ -31,6 +31,7 @@ async function getAccessToken(credentials) {
 module.exports = {
   toolkit: 'teams',
   name: 'List channels',
+  write: false,
   description: 'Lists the channels in a Microsoft Teams team.',
   input: z.object({
     teamId: z.string().min(1, 'A team id is required'),

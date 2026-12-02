@@ -52,9 +52,22 @@ async function getAgentModel(req, res) {
   }
 }
 
+// A Gemini model id: 'gemini-' followed by version/name characters
+// (e.g. gemini-2.5-flash, gemini-2.5-pro, gemini-3.8-flash). Anything
+// else — paths, provider names, free text — can never resolve at the
+// provider, so it is rejected here instead of failing late (audit
+// Area 2 F14).
+const GEMINI_ID_PATTERN = /^gemini-[a-z0-9]+([.\-_][a-z0-9]+)*$/i;
+
+function isValidModelId(model) {
+  return modelOptions().includes(model) || GEMINI_ID_PATTERN.test(model);
+}
+
 // PUT /api/agents/:agentId/model { model } — set or clear (empty
 // string) the agent's model override. The value must be a string of at
-// most 100 characters after trimming; anything else is a 400.
+// most 100 characters after trimming, and a non-empty value must be a
+// known option or a well-formed Gemini model id; anything else is a
+// 400 (audit Area 2 F14).
 async function updateAgentModel(req, res) {
   try {
     const agent = await loadOwnedAgent(req, res);
@@ -66,6 +79,11 @@ async function updateAgentModel(req, res) {
     const model = raw.trim();
     if (model.length > 100) {
       return res.status(400).json({ error: 'Model must be at most 100 characters.' });
+    }
+    if (model && !isValidModelId(model)) {
+      return res.status(400).json({
+        error: `Invalid model "${model}". Use one of the listed options or a Gemini model id (e.g. gemini-2.5-flash), or an empty string to clear the override.`,
+      });
     }
     agent.model = model;
     await agent.save();

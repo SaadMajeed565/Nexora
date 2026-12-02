@@ -31,6 +31,7 @@ function flattenAnswer(answer) {
 module.exports = {
   toolkit: 'typeform',
   name: 'List responses',
+  write: false,
   description: 'Lists recent responses submitted to a Typeform form.',
   input: z.object({
     formId: z.string().min(1, 'A form ID is required'),

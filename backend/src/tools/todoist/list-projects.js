@@ -3,7 +3,7 @@
 // Expected credentials: { apiToken } (apiToken = Todoist API token).
 const { z } = require('zod');
 
-const BASE_URL = 'https://api.todoist.com/rest/v2';
+const BASE_URL = 'https://api.todoist.com/api/v1';
 
 function getCredentials(credentials) {
   const { apiToken } = credentials || {};
@@ -16,6 +16,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'todoist',
   name: 'List projects',
+  write: false,
   description: 'Lists Todoist projects.',
   input: z.object({}),
   run: async (credentials) => {
@@ -29,7 +30,9 @@ module.exports = {
         `todoist: list projects failed (${res.status}): ${(data && (data.error || data.message)) || res.statusText || 'unknown error'}`
       );
     }
-    const projects = (Array.isArray(data) ? data : []).map((p) => ({
+    // API v1 list endpoints wrap items in a `results` array (REST v2 returned a bare array).
+    const rows = data && Array.isArray(data.results) ? data.results : [];
+    const projects = rows.map((p) => ({
       id: p.id,
       name: p.name,
       color: p.color || null,

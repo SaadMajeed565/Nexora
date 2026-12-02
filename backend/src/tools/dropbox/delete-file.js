@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'dropbox',
   name: 'Delete file',
+  write: true,
   description: 'Deletes a file or folder from Dropbox.',
   input: z.object({
     path: z.string().min(1, 'A file path is required'),

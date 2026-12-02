@@ -17,6 +17,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'mailchimp',
   name: 'Send campaign',
+  write: true,
   description: 'Sends an existing Mailchimp campaign immediately.',
   input: z.object({
     campaignId: z.string().min(1, 'A campaign ID is required'),

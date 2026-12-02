@@ -15,6 +15,14 @@ export async function streamChat(agentId, { conversationId, workspaceId, message
     body: JSON.stringify({ conversationId, workspaceId, message }),
   });
   if (!res.ok) {
+    // F4: streamChat uses fetch (not the axios instance), so it needs
+    // its own 401 handling — clear the token and redirect to /login.
+    if (res.status === 401) {
+      localStorage.removeItem('nexora_token');
+      if (window.location.pathname !== '/login') {
+        window.location.href = '/login';
+      }
+    }
     const data = await res.json().catch(() => ({}));
     throw new Error(data.error || 'Could not send the message.');
   }

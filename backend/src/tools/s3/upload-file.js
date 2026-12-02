@@ -24,6 +24,7 @@ function getClient(credentials) {
 module.exports = {
   toolkit: 's3',
   name: 'Upload file',
+  write: true,
   description: 'Uploads a base64-encoded file to an S3 bucket.',
   input: z.object({
     bucket: z.string().min(1, 'A bucket name is required'),

@@ -22,6 +22,17 @@ async function sendMessage(req, res, next) {
     const agent = await Agent.findById(req.params.agentId);
     if (!agent) return res.status(404).json({ error: 'Agent not found' });
 
+    // A2-F1: a private agent belongs to its owner — chatting with it
+    // (and reading its knowledge base through the chat) is owner-only,
+    // the same rule the knowledge/deployment/version controllers apply
+    // via loadOwnedAgent. Prebuilt library agents stay chatable by
+    // everyone: that is what they are for.
+    if (!agent.isPrebuilt) {
+      if (!agent.owner || agent.owner.toString() !== req.user._id.toString()) {
+        return res.status(403).json({ error: 'Not your agent' });
+      }
+    }
+
     let conversation;
     if (conversationId) {
       conversation = await Conversation.findById(conversationId);
@@ -86,6 +97,8 @@ async function sendMessage(req, res, next) {
         agentId: agent._id,
         message,
         queryEmbedding: userEmbedding,
+        // A2-F2: retrieval is scoped to the requester's own chunks.
+        ownerId: req.user._id,
       });
     } catch (err) {
       knowledgeBlock = '';
@@ -95,7 +108,12 @@ async function sendMessage(req, res, next) {
     try { vaultCredentials = await getCredentialsByToolkit(req.user._id); } catch (err) { vaultCredentials = {}; }
 
     let reply = '';
-    const toolsUsed = [];
+    // A2-F7: per-tool OUTCOMES, keyed by tool call — a tool is only
+    // ever claimed as used once its result arrives without an error.
+    // (Recording the name at tool-call time, before any result, is
+    // what let a fully-failed turn persist a "Done" success claim.)
+    const toolOutcomes = new Map();
+    const outcomeKey = (part) => part.toolCallId || part.toolName;
     try {
       const result = await streamChatReply(agent, history, memoryBlock, {
         conversationId: conversation._id.toString(),
@@ -117,7 +135,7 @@ async function sendMessage(req, res, next) {
           res.write(`data: ${JSON.stringify({ text: part.text })}\n\n`);
         } else if (part.type === 'tool-call') {
           const info = describeTool(part.toolName);
-          toolsUsed.push(info.name);
+          toolOutcomes.set(outcomeKey(part), { name: info.name, status: 'running' });
           // Remember the tool for this conversation, so tool search
           // keeps it attached on later turns (chained work).
           noteToolsUsed(conversation._id.toString(), [part.toolName]);
@@ -127,7 +145,14 @@ async function sendMessage(req, res, next) {
         } else if (part.type === 'tool-result' || part.type === 'tool-error') {
           const info = describeTool(part.toolName);
           const failed =
-            part.type === 'tool-error' || !!(part.output && part.output.error);
+            part.type === 'tool-error' ||
+            !!(part.output && part.output.error) ||
+            !!(part.result && part.result.error) ||
+            !!part.error;
+          toolOutcomes.set(outcomeKey(part), {
+            name: info.name,
+            status: failed ? 'failed' : 'done',
+          });
           res.write(
             `data: ${JSON.stringify({ tool: { id: part.toolName, name: info.name, toolkit: info.toolkit, status: failed ? 'failed' : 'done' } })}\n\n`
           );
@@ -143,11 +168,28 @@ async function sendMessage(req, res, next) {
     }
 
     if (!reply.trim()) {
-      // A turn that only ran tools still did the work — say what was used
-      // instead of claiming the reply failed.
-      reply = toolsUsed.length
-        ? `Done. I used: ${[...new Set(toolsUsed)].join(', ')}.`
-        : "I couldn't generate a reply. Please try again.";
+      // A turn that only ran tools still did the work — say what was
+      // used instead of claiming the reply failed. A2-F7: only tools
+      // whose RESULTS had no error may be named as done; a call with
+      // no successful result (errored, or never resolved) is a
+      // failure, and if every tool failed the reply says so plainly
+      // instead of claiming success.
+      const outcomes = [...toolOutcomes.values()];
+      const succeeded = [
+        ...new Set(outcomes.filter((o) => o.status === 'done').map((o) => o.name)),
+      ];
+      const failedNames = [
+        ...new Set(outcomes.filter((o) => o.status !== 'done').map((o) => o.name)),
+      ];
+      if (succeeded.length && failedNames.length) {
+        reply = `Done. I used: ${succeeded.join(', ')}. ${failedNames.join(', ')} didn't work.`;
+      } else if (succeeded.length) {
+        reply = `Done. I used: ${succeeded.join(', ')}.`;
+      } else if (outcomes.length) {
+        reply = `I couldn't complete that — ${failedNames.join(', ')} failed, so nothing was done. Please try again.`;
+      } else {
+        reply = "I couldn't generate a reply. Please try again.";
+      }
       res.write(`data: ${JSON.stringify({ text: reply })}\n\n`);
     }
     // The reply is embedded too, so future turns can retrieve it.
@@ -186,7 +228,13 @@ async function listConversations(req, res, next) {
 
 async function getConversation(req, res, next) {
   try {
-    const conversation = await Conversation.findById(req.params.id);
+    // Project out messages.embedding (audit Area 2 F9-residual / Area 4
+    // F9): the vectors are retrieval internals the client never uses,
+    // and a long conversation would otherwise download hundreds of
+    // unused floats per message.
+    const conversation = await Conversation.findById(req.params.id).select(
+      '-messages.embedding'
+    );
     if (!conversation) return res.status(404).json({ error: 'Conversation not found' });
     if (conversation.owner.toString() !== req.user._id.toString()) {
       return res.status(403).json({ error: 'Not your conversation' });

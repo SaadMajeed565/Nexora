@@ -20,6 +20,7 @@ function getClient(credentials) {
 module.exports = {
   toolkit: 'github',
   name: 'List issues',
+  write: false,
   description: 'Lists open issues in a repo.',
   input: z.object({
     owner: z.string().min(1, 'A repo owner is required'),

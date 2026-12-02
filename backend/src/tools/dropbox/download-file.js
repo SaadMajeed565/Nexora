@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'dropbox',
   name: 'Download file',
+  write: false,
   description: 'Downloads a file from Dropbox and returns its contents as base64.',
   input: z.object({
     path: z.string().min(1, 'A file path is required'),

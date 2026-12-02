@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { getLibraryAgent, getUserAgent } from '../services/library.service';
 import BuildPanel from '../components/BuildPanel';
@@ -21,6 +21,11 @@ export default function Chat() {
   const [sending, setSending] = useState(false);
   const [error, setError] = useState('');
   const [workspaceId, setWorkspaceId] = useState('');
+  const [inputNotice, setInputNotice] = useState('');
+  // F1: shared refresh signal for the panels below. Bumping it makes
+  // every panel refetch; each panel bumps it after its own mutation.
+  const [panelRefresh, setPanelRefresh] = useState(0);
+  const bumpPanelRefresh = useCallback(() => setPanelRefresh((n) => n + 1), []);
   const bottomRef = useRef(null);
 
   useEffect(() => {
@@ -76,8 +81,18 @@ export default function Chat() {
   async function handleSend(e) {
     e.preventDefault();
     if (!input.trim() || sending) return;
+    // F10: friendly client-side guard matching the backend's 2000-char cap.
+    if (input.length > 2000) {
+      setError('Your message is too long — please keep it under 2,000 characters.');
+      return;
+    }
     const text = input.trim();
+    // F3: remember which conversations existed before this send, so a
+    // failed send can adopt the conversation the backend persisted.
+    const knownConversationIds = new Set(conversations.map((c) => c._id));
+    const previousConversationId = conversationId;
     setInput('');
+    setInputNotice('');
     setSending(true);
     setError('');
     setMessages((prev) => [...prev, { role: 'user', content: text }, { role: 'assistant', content: '' }]);
@@ -110,13 +125,39 @@ export default function Chat() {
       listConversations(agentId).then(setConversations).catch(() => {});
     } catch (err) {
       setError(err.message || 'Could not send the message.');
-      setMessages((prev) => {
-        const next = [...prev];
-        if (next.length > 0 && next[next.length - 1].role === 'assistant' && next[next.length - 1].content === '') {
-          next.pop();
+      // F3: the backend saves the user's message before streaming, so a
+      // failed send may already have persisted a conversation. Refetch
+      // the list and adopt/reload that conversation instead of leaving
+      // it orphaned (and discarding partial, never-saved reply text).
+      try {
+        const fresh = await listConversations(agentId);
+        setConversations(fresh);
+        const targetId =
+          previousConversationId ||
+          fresh.find((c) => !knownConversationIds.has(c._id))?._id ||
+          null;
+        if (targetId) {
+          const persisted = await getConversation(targetId);
+          setConversationId(persisted._id);
+          setMessages(persisted.messages);
+        } else {
+          setMessages((prev) => {
+            const next = [...prev];
+            if (next.length > 0 && next[next.length - 1].role === 'assistant' && next[next.length - 1].content === '') {
+              next.pop();
+            }
+            return next;
+          });
         }
-        return next;
-      });
+      } catch {
+        setMessages((prev) => {
+          const next = [...prev];
+          if (next.length > 0 && next[next.length - 1].role === 'assistant' && next[next.length - 1].content === '') {
+            next.pop();
+          }
+          return next;
+        });
+      }
     } finally {
       setSending(false);
     }
@@ -179,12 +220,12 @@ export default function Chat() {
 
           {error && <p className="nx-alert-error mt-4">{error}</p>}
 
-          {isOwnAgent && agent.isPrebuilt === false && <BuildPanel agentId={agentId} />}
-          {isOwnAgent && agent.isPrebuilt === false && <DeploymentPanel agentId={agentId} />}
-          {isOwnAgent && agent.isPrebuilt === false && <VersionsPanel agentId={agentId} />}
-          {isOwnAgent && agent.isPrebuilt === false && <KnowledgeBasePanel agentId={agentId} />}
-          {isOwnAgent && agent.isPrebuilt === false && <GovernancePanel agentId={agentId} />}
-          {isOwnAgent && agent.isPrebuilt === false && <ModelPanel agentId={agentId} />}
+          {isOwnAgent && agent.isPrebuilt === false && <BuildPanel agentId={agentId} refreshSignal={panelRefresh} onRefresh={bumpPanelRefresh} />}
+          {isOwnAgent && agent.isPrebuilt === false && <DeploymentPanel agentId={agentId} refreshSignal={panelRefresh} onRefresh={bumpPanelRefresh} />}
+          {isOwnAgent && agent.isPrebuilt === false && <VersionsPanel agentId={agentId} refreshSignal={panelRefresh} onRefresh={bumpPanelRefresh} />}
+          {isOwnAgent && agent.isPrebuilt === false && <KnowledgeBasePanel agentId={agentId} refreshSignal={panelRefresh} onRefresh={bumpPanelRefresh} />}
+          {isOwnAgent && agent.isPrebuilt === false && <GovernancePanel agentId={agentId} refreshSignal={panelRefresh} onRefresh={bumpPanelRefresh} />}
+          {isOwnAgent && agent.isPrebuilt === false && <ModelPanel agentId={agentId} refreshSignal={panelRefresh} onRefresh={bumpPanelRefresh} />}
 
           <div className="nx-panel mt-5 flex h-[70vh] min-h-[420px] flex-col overflow-hidden">
             <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
@@ -229,13 +270,22 @@ export default function Chat() {
                 className="nx-input flex-1 !border-0 !bg-transparent !ring-0 focus:!ring-0"
                 placeholder="Type a message…"
                 value={input}
-                onChange={(e) => setInput(e.target.value)}
+                maxLength={2000}
+                onChange={(e) => {
+                  setInput(e.target.value);
+                  setInputNotice(
+                    e.target.value.length >= 2000
+                      ? 'You have reached the 2,000-character limit for a message.'
+                      : ''
+                  );
+                }}
                 disabled={sending}
               />
               <button className="nx-btn-primary shrink-0" type="submit" disabled={sending}>
                 {sending ? '…' : 'Send'}
               </button>
             </form>
+            {inputNotice && <p className="border-t border-line px-3 py-2 text-xs text-ink-muted">{inputNotice}</p>}
           </div>
         </div>
       </div>

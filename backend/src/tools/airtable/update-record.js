@@ -17,6 +17,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'airtable',
   name: 'Update record',
+  write: true,
   description: 'Updates fields of one record in an Airtable table.',
   input: z.object({
     baseId: z.string().min(1, 'A base id is required'),

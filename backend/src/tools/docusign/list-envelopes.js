@@ -21,6 +21,7 @@ function getBase(credentials) {
 module.exports = {
   toolkit: 'docusign',
   name: 'List envelopes',
+  write: false,
   description: 'Lists recent DocuSign envelopes and their statuses.',
   input: z.object({
     limit: z.number().int().min(1).max(100).optional().default(20),

@@ -27,6 +27,7 @@ const DOC_MIME = 'application/vnd.google-apps.document';
 module.exports = {
   toolkit: 'googledocs',
   name: 'Search documents',
+  write: false,
   description: 'Searches Google Docs by title.',
   input: z.object({
     query: z.string().min(1, 'A search query is required'),

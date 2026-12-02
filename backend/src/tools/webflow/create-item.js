@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'webflow',
   name: 'Create item',
+  write: true,
   description: 'Creates an item in a Webflow CMS collection.',
   input: z.object({
     collectionId: z.string().min(1, 'A collection ID is required'),

@@ -25,6 +25,7 @@ function getAuth(credentials) {
 module.exports = {
   toolkit: 'googledocs',
   name: 'Create document',
+  write: true,
   description: 'Creates a new Google Doc, optionally with starting text.',
   input: z.object({
     title: z.string().min(1, 'A title is required'),

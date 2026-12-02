@@ -30,6 +30,7 @@ const MAX_CONTENT_CHARS = 50000;
 module.exports = {
   toolkit: 'googledrive',
   name: 'Read file',
+  write: false,
   description:
     "Reads a file's text content. Google Docs are exported as plain text; other files are downloaded as text.",
   input: z.object({

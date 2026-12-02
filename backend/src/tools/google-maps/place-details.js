@@ -19,6 +19,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'google-maps',
   name: 'Place details',
+  write: false,
   description: 'Gets details for one place — address, phone, rating, hours and website.',
   input: z.object({
     placeId: z.string().min(1, 'A place ID is required'),

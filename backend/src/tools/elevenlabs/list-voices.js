@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'elevenlabs',
   name: 'List voices',
+  write: false,
   description: 'Lists the voices available on the ElevenLabs account.',
   input: z.object({}),
   run: async (credentials) => {

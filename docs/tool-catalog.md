@@ -27,6 +27,16 @@ one tool added to openai (Transcribe audio — Whisper). Most use Node's
 built-in fetch (no new SDK); pdf uses pdfkit + pdf-parse, s3 uses the official
 AWS SDK v3. New total: 65 toolkits, 194 tools.
 
+Revision 2026-12-02 (Phase E, user): every toolkit expanded to its full
+practical action set — 449 tools added across the same 65 toolkits (no new
+toolkits), each still one self-contained file under the portability rule
+(own SDK/fetch + zod + Node built-ins only, credentials passed in, explicit
+write/read flag; a catalog-wide hygiene suite proves no tool file requires
+another tool file or reads process.env). Named exclusions with reasons are
+listed per toolkit in the Phase E coverage table in
+`~/workspace/nexora-review/NEXORA-FIX-REPORT.md`. New total: 65 toolkits,
+643 tools.
+
 Each tool = one function the generated agent can call. The Builder (Module 4)
 picks tools from this catalog and generates the code that calls them. The
 toolkit names below are the exact strings the Blueprint schema, the matching
@@ -266,7 +276,7 @@ outside `backend/src/tools/`.
 
 Copying is per TOOL, not per toolkit: the Builder copies ONLY the tool files
 that agent actually uses — nothing extra. So the catalog is one file per tool
-(88 files), grouped in toolkit folders, e.g. backend/src/tools/gmail/ holds
+(643 files), grouped in toolkit folders, e.g. backend/src/tools/gmail/ holds
 search-emails.js, read-email.js, send-email.js. Each tool file exports one
 tool and must be self-contained. The prebuilt agents' tools are catalog tools
 too, so they get packaged the same way — e.g. the Customer Support agent uses
@@ -276,7 +286,7 @@ those three tool files, not the whole Gmail or Sheets set.
 ## Packaging into the generated agent
 
 Every tool file in `backend/src/tools/` is self-contained and copyable: one
-file per tool (88 files), grouped in toolkit folders, each only requiring its
+file per tool (643 files), grouped in toolkit folders, each only requiring its
 own npm package (googleapis, @slack/web-api, octokit, node-telegram-bot-api, mongodb,
 mysql2, pg, openai, @anthropic-ai/sdk, @google/generative-ai, stripe, nodemailer,
 imapflow, cron-parser), zod, and Node built-ins (fetch for the REST-API tools).No tool file requires any other
@@ -289,7 +299,7 @@ its own Docker container with no dependency on the Nexora backend.
 ## Security fixes (2026-11-25)
 
 A security review of the catalog found and fixed these. All are covered by
-tests in `~/workspace/nexora-test/e2e-tools.js` (583/583 after the fixes, 418 before the Google Docs toolkit was added).
+tests in `~/workspace/nexora-test/e2e-tools.js` (4472/4472 as of 2026-12-02 — mocked contract tests: every SDK and `fetch` is a recording mock, so they prove argument shapes, validation and error handling, not live service behaviour; the count before the Phase E expansion was 2130/2130 (with the generic checks then covering 194 tools), at the time of these fixes, 2026-11-25, was 583/583, and 418 before the Google Docs toolkit was added).
 
 1. **Gmail header injection** (`gmail/send-email.js`): header values (`to`,
    `subject`, `inReplyTo`) are interpolated into the raw MIME message. An LLM
@@ -507,9 +517,10 @@ Gmail to customers. (Product note, not a code issue.)
 
 ## Count
 
-65 toolkits, 194 tools — the original 10 toolkits / 29 tools plus the
+65 toolkits, 643 tools — the original 10 toolkits / 29 tools plus the
 2026-11-27 expansion batch (25 toolkits, 59 tools) plus the 2026-12-01
-mostly-used batch (30 toolkits, 106 tools).
+mostly-used batch (30 toolkits, 106 tools) plus the 2026-12-02 Phase E
+full-coverage batch (449 tools added inside the same 65 toolkits).
 HubSpot was removed on 2026-11-25 (replaced by Google Sheets for leads) and
 re-added on 2026-11-27 at the user's word — both statements stay in this doc
 as the decision record.

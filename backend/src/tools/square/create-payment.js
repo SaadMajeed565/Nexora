@@ -16,6 +16,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'square',
   name: 'Create payment',
+  write: true,
   description: 'Charges a payment source (e.g. a card nonce) via Square Payments.',
   input: z.object({
     sourceId: z.string().min(1, 'A source ID is required'),

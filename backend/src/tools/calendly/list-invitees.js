@@ -16,6 +16,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'calendly',
   name: 'List invitees',
+  write: false,
   description: 'Lists the invitees of one scheduled Calendly event.',
   input: z.object({
     eventId: z.string().min(1, 'An event ID is required'),

@@ -23,6 +23,7 @@ const nonEmptyRecord = (message) =>
 module.exports = {
   toolkit: 'mongodb',
   name: 'Insert document',
+  write: true,
   description: 'Inserts one document into a MongoDB collection.',
   input: z.object({
     database: z.string().min(1, 'A database name is required'),

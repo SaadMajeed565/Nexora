@@ -32,6 +32,7 @@ function assertSafeFilter(value) {
 module.exports = {
   toolkit: 'mongodb',
   name: 'Find documents',
+  write: false,
   description: 'Finds documents in a MongoDB collection matching a filter.',
   input: z.object({
     database: z.string().min(1, 'A database name is required'),

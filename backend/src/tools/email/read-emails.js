@@ -26,6 +26,7 @@ function getClient(credentials) {
 module.exports = {
   toolkit: 'email',
   name: 'Read emails',
+  write: false,
   description: 'Reads the most recent emails from an IMAP mailbox.',
   input: z.object({
     mailbox: z.string().min(1, 'A mailbox name is required').optional().default('INBOX'),

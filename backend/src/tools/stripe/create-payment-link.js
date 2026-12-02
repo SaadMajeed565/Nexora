@@ -19,6 +19,7 @@ function getClient(credentials) {
 module.exports = {
   toolkit: 'stripe',
   name: 'Create payment link',
+  write: true,
   description: 'Creates a Stripe payment link for a product at a fixed price.',
   input: z.object({
     productName: z.string().min(1, 'A product name is required'),

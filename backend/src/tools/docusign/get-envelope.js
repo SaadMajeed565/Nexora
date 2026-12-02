@@ -21,6 +21,7 @@ function getBase(credentials) {
 module.exports = {
   toolkit: 'docusign',
   name: 'Get envelope',
+  write: false,
   description: 'Gets the status and subject of one DocuSign envelope.',
   input: z.object({
     envelopeId: z.string().min(1, 'An envelope ID is required'),

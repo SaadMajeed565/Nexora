@@ -20,6 +20,7 @@ const adf = (text) => ({
 module.exports = {
   toolkit: 'jira',
   name: 'Create issue',
+  write: true,
   description: 'Creates an issue in a Jira project.',
   input: z.object({
     projectKey: z.string().min(1, 'A project key is required'),
@@ -46,7 +47,7 @@ module.exports = {
         },
       }),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => null);
     if (!res.ok) {
       throw new Error(
         `jira: create issue failed (${res.status}): ${(data && data.errorMessages && data.errorMessages.join('; ')) || (data && data.message) || 'unknown error'}`

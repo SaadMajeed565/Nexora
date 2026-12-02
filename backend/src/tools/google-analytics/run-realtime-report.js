@@ -42,6 +42,7 @@ function mapRows(data) {
 module.exports = {
   toolkit: 'google-analytics',
   name: 'Run realtime report',
+  write: false,
   description: 'Runs a Google Analytics 4 realtime report (last 30 minutes) for a property.',
   input: z.object({
     propertyId: z.string().min(1, 'A property ID is required'),

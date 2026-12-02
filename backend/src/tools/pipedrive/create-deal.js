@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'pipedrive',
   name: 'Create deal',
+  write: true,
   description: 'Creates a deal in Pipedrive.',
   input: z.object({
     title: z.string().min(1, 'A deal title is required'),
@@ -35,9 +36,9 @@ module.exports = {
         ...(input.personId ? { person_id: input.personId } : {}),
       }),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => null);
     if (!res.ok) {
-      throw new Error(`pipedrive: create deal failed (${res.status}): ${data.error || 'unknown error'}`);
+      throw new Error(`pipedrive: create deal failed (${res.status}): ${(data && data.error) || 'unknown error'}`);
     }
     return {
       id: data.data.id,

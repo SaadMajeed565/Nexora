@@ -13,6 +13,7 @@ const MAX_CONTENT_CHARS = 50000;
 module.exports = {
   toolkit: 'pdf',
   name: 'Extract text',
+  write: false,
   description: 'Extracts the text content from a base64-encoded PDF file.',
   input: z.object({
     contentBase64: z.string().min(1, 'Base64-encoded PDF content is required'),

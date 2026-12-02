@@ -25,6 +25,7 @@ function getAuth(credentials) {
 module.exports = {
   toolkit: 'youtube',
   name: 'Post comment',
+  write: true,
   description: 'Posts a top-level comment on a YouTube video.',
   input: z.object({
     videoId: z.string().min(1, 'A video id is required'),

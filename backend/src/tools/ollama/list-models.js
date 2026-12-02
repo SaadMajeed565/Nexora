@@ -15,6 +15,7 @@ function getBaseUrl(credentials) {
 module.exports = {
   toolkit: 'ollama',
   name: 'List models',
+  write: false,
   description: 'Lists the models available on a local Ollama server.',
   input: z.object({}),
   run: async (credentials, input) => {

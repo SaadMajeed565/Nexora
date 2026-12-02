@@ -25,6 +25,7 @@ function getAuth(credentials) {
 module.exports = {
   toolkit: 'google-sheets',
   name: 'Read rows',
+  write: false,
   description: 'Reads a range of rows from a sheet.',
   input: z.object({
     spreadsheetId: z.string().min(1, 'A spreadsheet id is required'),

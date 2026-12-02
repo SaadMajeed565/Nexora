@@ -35,17 +35,26 @@ module.exports = {
   elevenlabs: [
     { key: 'apiKey', label: 'API Key', secret: true, required: true },
   ],
+  // Email is two independent halves: the send-email tool needs only the
+  // smtp.* block and the read-emails tool needs only the imap.* block, so
+  // neither block is required at connection level — a send-only or
+  // read-only connection must validate. Each tool enforces its own half at
+  // runtime (send-email throws 'email: SMTP credentials are required
+  // (smtp.host, smtp.user, smtp.pass)'; read-emails the IMAP equivalent).
+  // vault.service.js missingRequiredFields() checks fields individually
+  // and cannot express "at least one block", so all fields stay optional
+  // here by design.
   email: [
-    { key: 'smtp.host', label: 'SMTP Host', secret: false, required: true },
+    { key: 'smtp.host', label: 'SMTP Host', secret: false, required: false, help: 'Required by the send-email tool' },
     { key: 'smtp.port', label: 'SMTP Port', secret: false, required: false, help: 'e.g. 587' },
     { key: 'smtp.secure', label: 'SMTP Secure', secret: false, required: false, help: 'true for TLS on port 465' },
-    { key: 'smtp.user', label: 'SMTP Username', secret: false, required: true },
-    { key: 'smtp.pass', label: 'SMTP Password', secret: true, required: true },
-    { key: 'imap.host', label: 'IMAP Host', secret: false, required: true },
+    { key: 'smtp.user', label: 'SMTP Username', secret: false, required: false, help: 'Required by the send-email tool' },
+    { key: 'smtp.pass', label: 'SMTP Password', secret: true, required: false, help: 'Required by the send-email tool' },
+    { key: 'imap.host', label: 'IMAP Host', secret: false, required: false, help: 'Required by the read-emails tool' },
     { key: 'imap.port', label: 'IMAP Port', secret: false, required: false, help: 'e.g. 993' },
     { key: 'imap.secure', label: 'IMAP Secure', secret: false, required: false, help: 'true for TLS on port 993' },
-    { key: 'imap.user', label: 'IMAP Username', secret: false, required: true },
-    { key: 'imap.pass', label: 'IMAP Password', secret: true, required: true },
+    { key: 'imap.user', label: 'IMAP Username', secret: false, required: false, help: 'Required by the read-emails tool' },
+    { key: 'imap.pass', label: 'IMAP Password', secret: true, required: false, help: 'Required by the read-emails tool' },
   ],
   excel: [
     { key: 'clientId', label: 'Client ID', secret: false, required: true },

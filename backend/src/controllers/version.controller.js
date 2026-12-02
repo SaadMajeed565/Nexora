@@ -27,11 +27,22 @@ async function loadOwnedAgent(req, res) {
 // unavailable) and, once a Deployment record exists, the record itself
 // — the response includes it so the UI can show status 'error' with
 // the recorded reason.
+function publicDeployment(deployment) {
+  if (!deployment) return deployment;
+  const obj =
+    typeof deployment.toObject === 'function'
+      ? deployment.toObject()
+      : { ...deployment };
+  delete obj.authTokenHash;
+  delete obj.authToken;
+  return obj;
+}
+
 function sendServiceError(res, err) {
   const status = err && err.status ? err.status : 500;
   return res.status(status).json({
     error: err && err.message ? err.message : 'Something went wrong. Please try again.',
-    deployment: err && err.deployment ? err.deployment : undefined,
+    deployment: err && err.deployment ? publicDeployment(err.deployment) : undefined,
   });
 }
 
@@ -42,8 +53,8 @@ async function getVersions(req, res, next) {
   try {
     const agent = await loadOwnedAgent(req, res);
     if (!agent) return;
-    const { versions, activeBuildId } = await versionService.listVersions(agent);
-    return res.json({ versions, activeBuildId });
+    const { versions, activeBuildId, attemptedBuildId } = await versionService.listVersions(agent);
+    return res.json({ versions, activeBuildId, attemptedBuildId: attemptedBuildId || null });
   } catch (err) {
     return next(err);
   }
@@ -55,7 +66,11 @@ async function getVersions(req, res, next) {
 // the owner's) is a 404; a failed build is a 400. When Docker is
 // unavailable the response is the failed-deploy shape (503 with the
 // deployment attached): the record points at the target build with
-// status 'error', and the versions list marks the target active.
+// status 'error', and the versions list reports that build as
+// attemptedBuildId — NOT as the active version (audit Area 2, F10).
+// A successful rollback is a fresh deploy, so it rotates the
+// per-deployment auth token: the response returns the new plaintext
+// exactly once as authToken, like deploy (audit Area 5, F11).
 async function rollback(req, res) {
   try {
     const agent = await loadOwnedAgent(req, res);
@@ -89,8 +104,15 @@ async function rollback(req, res) {
       summary: `Rolled back agent ${agent.name} to build ${buildId}`,
       metadata: { buildId: String(buildId) },
     });
-    const { versions, activeBuildId } = await versionService.listVersions(agent);
-    return res.status(201).json({ deployment, versions, activeBuildId });
+    const { versions, activeBuildId, attemptedBuildId } = await versionService.listVersions(agent);
+    const authToken = deployment.authToken || null;
+    return res.status(201).json({
+      deployment: publicDeployment(deployment),
+      versions,
+      activeBuildId,
+      attemptedBuildId: attemptedBuildId || null,
+      authToken,
+    });
   } catch (err) {
     return sendServiceError(res, err);
   }

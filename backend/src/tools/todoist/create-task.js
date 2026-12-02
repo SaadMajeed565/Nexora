@@ -3,7 +3,7 @@
 // Expected credentials: { apiToken } (apiToken = Todoist API token).
 const { z } = require('zod');
 
-const BASE_URL = 'https://api.todoist.com/rest/v2';
+const BASE_URL = 'https://api.todoist.com/api/v1';
 
 function getCredentials(credentials) {
   const { apiToken } = credentials || {};
@@ -16,6 +16,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'todoist',
   name: 'Create task',
+  write: true,
   description: 'Creates a Todoist task.',
   input: z.object({
     content: z.string().min(1, 'Task content is required'),

@@ -23,6 +23,7 @@ function headers(accessToken) {
 module.exports = {
   toolkit: 'intercom',
   name: 'Reply to conversation',
+  write: true,
   description: 'Posts an admin reply to an Intercom conversation.',
   input: z.object({
     conversationId: z.string().min(1, 'A conversation ID is required'),

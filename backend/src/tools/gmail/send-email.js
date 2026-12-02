@@ -57,6 +57,7 @@ function encodeBody(body) {
 module.exports = {
   toolkit: 'gmail',
   name: 'Send email',
+  write: true,
   description: 'Sends a new email, or a reply inside an existing thread.',
   input: z.object({
     to: z.string().min(1, 'A recipient address is required'),

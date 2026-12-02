@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'jira',
   name: 'Search issues',
+  write: false,
   description: 'Searches Jira issues with JQL.',
   input: z.object({
     jql: z.string().min(1, 'A JQL query is required'),
@@ -33,7 +34,7 @@ module.exports = {
         },
       }
     );
-    const data = await res.json();
+    const data = await res.json().catch(() => null);
     if (!res.ok) {
       throw new Error(
         `jira: search issues failed (${res.status}): ${(data && data.errorMessages && data.errorMessages.join('; ')) || (data && data.message) || 'unknown error'}`

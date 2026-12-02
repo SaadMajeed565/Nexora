@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'onedrive',
   name: 'Delete file',
+  write: true,
   description: 'Deletes a file or folder from OneDrive.',
   input: z.object({
     itemId: z.string().min(1, 'An item ID is required'),

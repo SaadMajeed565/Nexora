@@ -19,6 +19,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'google-maps',
   name: 'Geocode address',
+  write: false,
   description: 'Converts a street address into coordinates and a formatted address.',
   input: z.object({
     address: z.string().min(1, 'An address is required'),

@@ -25,6 +25,7 @@ function getAuth(credentials) {
 module.exports = {
   toolkit: 'google-sheets',
   name: 'Update row',
+  write: true,
   description: "Changes a row's cells (range must point at the row, e.g. \"Leads!A5:F5\").",
   input: z.object({
     spreadsheetId: z.string().min(1, 'A spreadsheet id is required'),

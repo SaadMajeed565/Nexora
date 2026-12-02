@@ -31,6 +31,7 @@ async function getAccessToken({ clientId, clientSecret, base }) {
 module.exports = {
   toolkit: 'paypal',
   name: 'Refund capture',
+  write: true,
   description: 'Refunds a captured PayPal payment, in full or in part.',
   input: z.object({
     captureId: z.string().min(1, 'A capture ID is required'),

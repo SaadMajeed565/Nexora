@@ -24,6 +24,7 @@ function getClient(credentials) {
 module.exports = {
   toolkit: 's3',
   name: 'Download file',
+  write: false,
   description: 'Downloads a file from an S3 bucket and returns it base64-encoded.',
   input: z.object({
     bucket: z.string().min(1, 'A bucket name is required'),

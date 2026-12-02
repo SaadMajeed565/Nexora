@@ -25,6 +25,7 @@ function getClient(credentials) {
 module.exports = {
   toolkit: 's3',
   name: 'Signed URL',
+  write: false,
   description: 'Creates a temporary signed download URL for a file in an S3 bucket.',
   input: z.object({
     bucket: z.string().min(1, 'A bucket name is required'),

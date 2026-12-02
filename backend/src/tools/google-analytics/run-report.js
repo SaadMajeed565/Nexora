@@ -42,6 +42,7 @@ function mapRows(data) {
 module.exports = {
   toolkit: 'google-analytics',
   name: 'Run report',
+  write: false,
   description: 'Runs a Google Analytics 4 report for a property and date range.',
   input: z.object({
     propertyId: z.string().min(1, 'A property ID is required'),

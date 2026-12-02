@@ -60,6 +60,24 @@ async function decideMode() {
   );
   worker.on('failed', (job, err) => {
     console.error(`Build job ${job && job.id} failed:`, err.message);
+    // Last resort (audit Area 1 F11): when every attempt is exhausted
+    // and the orchestrator never managed to record the failure itself
+    // (e.g. the database was unreachable), mark the Build failed here
+    // so it cannot sit at queued/running forever. Best-effort only.
+    if (job && job.data && job.data.buildId && job.attemptsMade >= (job.opts.attempts || 1)) {
+      const Build = require('../../models/Build');
+      Build.findById(job.data.buildId)
+        .then((build) => {
+          if (build && (build.status === 'queued' || build.status === 'running')) {
+            build.status = 'failed';
+            build.error = `Build job failed after ${job.attemptsMade} attempt(s): ${err.message}`;
+            build.finishedAt = new Date();
+            return build.save();
+          }
+          return null;
+        })
+        .catch(() => {});
+    }
   });
   bullState = { queue, worker };
   console.log('Build queue: BullMQ (Redis connected).');
@@ -72,10 +90,27 @@ function enqueueBuild(buildId) {
     .then((m) => {
       mode = m;
       if (m === 'bull' && bullState) {
-        bullState.queue.add('build', { buildId: String(buildId) }).catch((err) => {
-          console.error('BullMQ enqueue failed, running in-process:', err.message);
-          enqueueInProcess(buildId);
-        });
+        // Audit Area 1 F11: a stable jobId (= the build id) makes a
+        // duplicate enqueue for the same build a no-op instead of a
+        // second concurrent run, and attempts + exponential backoff
+        // give transient failures (e.g. a DB blip in the orchestrator's
+        // lookups) a retry instead of a build stuck at "queued". The
+        // orchestrator ignores jobs for builds already in a terminal
+        // state, so a retry after a recorded failure is harmless.
+        bullState.queue
+          .add(
+            'build',
+            { buildId: String(buildId) },
+            {
+              jobId: String(buildId),
+              attempts: 3,
+              backoff: { type: 'exponential', delay: 1000 },
+            }
+          )
+          .catch((err) => {
+            console.error('BullMQ enqueue failed, running in-process:', err.message);
+            enqueueInProcess(buildId);
+          });
       } else {
         enqueueInProcess(buildId);
       }

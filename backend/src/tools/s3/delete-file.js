@@ -24,6 +24,7 @@ function getClient(credentials) {
 module.exports = {
   toolkit: 's3',
   name: 'Delete file',
+  write: true,
   description: 'Deletes a file from an S3 bucket.',
   input: z.object({
     bucket: z.string().min(1, 'A bucket name is required'),

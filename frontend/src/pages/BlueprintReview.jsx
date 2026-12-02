@@ -73,6 +73,10 @@ export default function BlueprintReview() {
     try {
       const updated = await updateBlueprint(id, parsed);
       setBlueprint(updated);
+      // F12: re-derive the editor text from the server's returned
+      // (normalised) blueprint, so stripped/renamed keys do not linger
+      // in the editor and get silently re-sent on the next save.
+      setJson(JSON.stringify(pickEditable(updated), null, 2));
       setSaved('Saved. Status: reviewed.');
     } catch (err) {
       setError(err.response?.data?.error || 'Could not save the blueprint.');

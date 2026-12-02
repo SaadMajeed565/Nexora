@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { getAgentModel, setAgentModel } from '../services/model.service';
 
-export default function ModelPanel({ agentId }) {
+export default function ModelPanel({ agentId, refreshSignal, onRefresh }) {
   const [model, setModel] = useState('');
   const [options, setOptions] = useState([]);
   const [resolvedModel, setResolvedModel] = useState('');
@@ -9,6 +9,11 @@ export default function ModelPanel({ agentId }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  // F2: track whether a GET has ever succeeded. Save stays disabled
+  // until then, so a failed load can never overwrite real settings
+  // with the form's defaults ('' would clear the override server-side).
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [hasLoaded, setHasLoaded] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -19,9 +24,14 @@ export default function ModelPanel({ agentId }) {
         setModel(loaded.model || '');
         setOptions(loaded.options || []);
         setResolvedModel(loaded.resolvedModel || '');
+        setLoadFailed(false);
+        setHasLoaded(true);
       })
       .catch(() => {
-        if (!cancelled) setError('Could not load model settings.');
+        if (!cancelled) {
+          setError('Could not load model settings.');
+          setLoadFailed(true);
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -29,7 +39,7 @@ export default function ModelPanel({ agentId }) {
     return () => {
       cancelled = true;
     };
-  }, [agentId]);
+  }, [agentId, refreshSignal]);
 
   async function handleSave() {
     if (saving) return;
@@ -42,6 +52,7 @@ export default function ModelPanel({ agentId }) {
       setOptions(result.options || []);
       setResolvedModel(result.resolvedModel || '');
       setNotice('Model saved.');
+      if (onRefresh) onRefresh();
     } catch (err) {
       setError(err.response?.data?.error || err.message || 'Could not save the model.');
     } finally {
@@ -102,10 +113,15 @@ export default function ModelPanel({ agentId }) {
               type="button"
               onClick={handleSave}
               className="nx-btn-primary shrink-0"
-              disabled={saving}
+              disabled={saving || loadFailed || !hasLoaded}
             >
               {saving ? 'Saving…' : 'Save'}
             </button>
+            {loadFailed && (
+              <span className="text-sm text-ink-muted">
+                Save is disabled until model settings load successfully.
+              </span>
+            )}
           </div>
         </>
       )}

@@ -18,6 +18,7 @@ function authHeader({ email, apiToken }) {
 module.exports = {
   toolkit: 'zendesk',
   name: 'List tickets',
+  write: false,
   description: 'Lists tickets in Zendesk.',
   input: z.object({
     limit: z.number().int().min(1).max(100).default(20),

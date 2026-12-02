@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'twilio',
   name: 'Send SMS',
+  write: true,
   description: 'Sends an SMS message via Twilio.',
   input: z.object({
     to: z.string().min(1, 'A destination number is required'),

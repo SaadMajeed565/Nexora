@@ -19,6 +19,7 @@ function getBot(credentials) {
 module.exports = {
   toolkit: 'telegram',
   name: 'Send message',
+  write: true,
   description: 'Sends a message to a Telegram chat.',
   input: z.object({
     chatId: z.union([z.string(), z.number()]),

@@ -25,6 +25,7 @@ function getTransport(credentials) {
 module.exports = {
   toolkit: 'email',
   name: 'Send email',
+  write: true,
   description: 'Sends an email over SMTP.',
   input: z.object({
     to: z.string().min(1, 'A recipient email address is required'),

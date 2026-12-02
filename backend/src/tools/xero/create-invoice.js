@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'xero',
   name: 'Create invoice',
+  write: true,
   description: 'Creates a sales invoice (ACCREC) in Xero for a contact.',
   input: z.object({
     contactId: z.string().min(1, 'A contact ID is required'),

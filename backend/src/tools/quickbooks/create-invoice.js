@@ -15,6 +15,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'quickbooks',
   name: 'Create invoice',
+  write: true,
   description: 'Creates a single-line invoice in QuickBooks for a customer.',
   input: z.object({
     customerId: z.string().min(1, 'A customer ID is required'),

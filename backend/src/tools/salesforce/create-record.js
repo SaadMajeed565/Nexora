@@ -19,6 +19,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'salesforce',
   name: 'Create record',
+  write: true,
   description: 'Creates a record of any object type in Salesforce.',
   input: z.object({
     object: z.string().min(1, 'An object type is required'),
@@ -35,9 +36,9 @@ module.exports = {
       },
       body: JSON.stringify(input.fields),
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => null);
     if (!res.ok) {
-      const msg = Array.isArray(data) ? (data[0] && data[0].message) || 'unknown error' : data.message || 'unknown error';
+      const msg = Array.isArray(data) ? (data[0] && data[0].message) || 'unknown error' : (data && data.message) || 'unknown error';
       throw new Error(`salesforce: create record failed (${res.status}): ${msg}`);
     }
     return {

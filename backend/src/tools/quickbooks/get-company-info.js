@@ -15,6 +15,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'quickbooks',
   name: 'Get company info',
+  write: false,
   description: 'Fetches the QuickBooks company profile for the connected realm.',
   input: z.object({}),
   run: async (credentials) => {

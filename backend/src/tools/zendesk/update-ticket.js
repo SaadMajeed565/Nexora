@@ -18,6 +18,7 @@ function authHeader({ email, apiToken }) {
 module.exports = {
   toolkit: 'zendesk',
   name: 'Update ticket',
+  write: true,
   description: 'Updates the status, priority or assignee of a Zendesk ticket.',
   input: z.object({
     ticketId: z.number().int().positive('A ticket ID is required'),

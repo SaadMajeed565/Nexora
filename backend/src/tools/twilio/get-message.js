@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'twilio',
   name: 'Get message',
+  write: false,
   description: 'Returns one Twilio message by its SID, including delivery status.',
   input: z.object({
     messageSid: z.string().min(1, 'A message SID is required'),

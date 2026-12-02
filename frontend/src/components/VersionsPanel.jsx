@@ -33,7 +33,7 @@ function formatTime(at) {
   return Number.isNaN(date.getTime()) ? String(at) : date.toLocaleTimeString();
 }
 
-export default function VersionsPanel({ agentId }) {
+export default function VersionsPanel({ agentId, refreshSignal, onRefresh }) {
   const [versions, setVersions] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -48,6 +48,7 @@ export default function VersionsPanel({ agentId }) {
   const [logsError, setLogsError] = useState('');
   const [logsLoading, setLogsLoading] = useState(false);
 
+  // F1: refetch when the shared refresh signal changes.
   useEffect(() => {
     let cancelled = false;
     getVersions(agentId)
@@ -63,7 +64,7 @@ export default function VersionsPanel({ agentId }) {
     return () => {
       cancelled = true;
     };
-  }, [agentId]);
+  }, [agentId, refreshSignal]);
 
   async function refreshVersions() {
     try {
@@ -84,6 +85,7 @@ export default function VersionsPanel({ agentId }) {
       setVersions(result.versions || []);
       setConfirming('');
       setNotice(`Rolled back to v${version.version} — the deployment now runs that build.`);
+      if (onRefresh) onRefresh();
     } catch (err) {
       if (err.deployment) {
         // Docker unavailable: the rollback intent is recorded on the
@@ -91,6 +93,7 @@ export default function VersionsPanel({ agentId }) {
         // now the active version — refresh the list so that shows.
         setConfirming('');
         await refreshVersions();
+        if (onRefresh) onRefresh();
       }
       setError(err.response?.data?.error || err.message || 'Could not roll back the agent.');
     } finally {

@@ -12,6 +12,7 @@ const { z } = require('zod');
 module.exports = {
   toolkit: 'schedule',
   name: 'Next runs',
+  write: false,
   description: 'Computes the next run times for a cron expression.',
   input: z.object({
     expression: z.string().min(1, 'A cron expression is required'),

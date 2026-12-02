@@ -31,6 +31,7 @@ async function getAccessToken({ clientId, clientSecret, base }) {
 module.exports = {
   toolkit: 'paypal',
   name: 'Create order',
+  write: true,
   description: 'Creates a PayPal checkout order with intent CAPTURE.',
   input: z.object({
     amount: z.string().min(1, 'An amount is required'),

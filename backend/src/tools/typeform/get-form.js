@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'typeform',
   name: 'Get form',
+  write: false,
   description: 'Returns a Typeform form\'s title and field labels.',
   input: z.object({
     formId: z.string().min(1, 'A form ID is required'),

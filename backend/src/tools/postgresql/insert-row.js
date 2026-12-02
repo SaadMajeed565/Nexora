@@ -50,6 +50,7 @@ const nonEmptyRecord = (message) =>
 module.exports = {
   toolkit: 'postgresql',
   name: 'Insert row',
+  write: true,
   description: 'Inserts one row into a PostgreSQL table.',
   input: z.object({
     table: z.string().min(1, 'A table name is required'),

@@ -31,6 +31,7 @@ async function getAccessToken({ clientId, clientSecret, base }) {
 module.exports = {
   toolkit: 'paypal',
   name: 'Capture order',
+  write: true,
   description: 'Captures payment for an approved PayPal checkout order.',
   input: z.object({
     orderId: z.string().min(1, 'An order ID is required'),

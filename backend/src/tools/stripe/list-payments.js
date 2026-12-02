@@ -19,6 +19,7 @@ function getClient(credentials) {
 module.exports = {
   toolkit: 'stripe',
   name: 'List payments',
+  write: false,
   description: 'Lists recent Stripe payment intents.',
   input: z.object({
     limit: z.number().int().min(1).max(100).optional().default(10),

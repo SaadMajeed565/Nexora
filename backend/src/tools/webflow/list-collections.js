@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'webflow',
   name: 'List collections',
+  write: false,
   description: 'Lists CMS collections for a Webflow site.',
   input: z.object({
     siteId: z.string().min(1, 'A site ID is required'),

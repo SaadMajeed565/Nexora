@@ -31,6 +31,7 @@ async function getAccessToken(credentials) {
 module.exports = {
   toolkit: 'outlook',
   name: 'Search email',
+  write: false,
   description: 'Searches the Outlook mailbox for messages matching a query.',
   input: z.object({
     query: z.string().min(1, 'A search query is required'),

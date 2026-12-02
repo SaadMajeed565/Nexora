@@ -19,6 +19,7 @@ function getClient(credentials) {
 module.exports = {
   toolkit: 'anthropic',
   name: 'Chat',
+  write: false,
   description: 'Runs a chat completion with an Anthropic Claude model.',
   input: z.object({
     model: z

@@ -23,6 +23,7 @@ function getBot(credentials) {
 module.exports = {
   toolkit: 'telegram',
   name: 'Read messages',
+  write: false,
   description: 'Reads recent incoming messages the bot has received.',
   input: z.object({
     offset: z.number().int().optional(),

@@ -3,11 +3,14 @@ import { getGovernance, updateGovernance } from '../services/governance.service'
 
 const WRITE_POLICIES = [
   { value: 'allow', label: 'Allow writes' },
-  { value: 'confirm', label: 'Confirm writes' },
+  {
+    value: 'confirm',
+    label: 'Confirm (blocks in chat — approval prompt not available yet)',
+  },
   { value: 'deny', label: 'Deny writes' },
 ];
 
-export default function GovernancePanel({ agentId }) {
+export default function GovernancePanel({ agentId, refreshSignal, onRefresh }) {
   const [toolkits, setToolkits] = useState([]);
   const [disabledToolkits, setDisabledToolkits] = useState([]);
   const [writePolicy, setWritePolicy] = useState('allow');
@@ -15,6 +18,10 @@ export default function GovernancePanel({ agentId }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  // F2: Save stays disabled until a GET has succeeded, so a failed
+  // load can never overwrite real settings with the defaults below.
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [hasLoaded, setHasLoaded] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -25,9 +32,14 @@ export default function GovernancePanel({ agentId }) {
         setToolkits(loaded.toolkits || []);
         setDisabledToolkits(loaded.governance?.disabledToolkits || []);
         setWritePolicy(loaded.governance?.writePolicy || 'allow');
+        setLoadFailed(false);
+        setHasLoaded(true);
       })
       .catch(() => {
-        if (!cancelled) setError('Could not load governance.');
+        if (!cancelled) {
+          setError('Could not load governance.');
+          setLoadFailed(true);
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -35,7 +47,7 @@ export default function GovernancePanel({ agentId }) {
     return () => {
       cancelled = true;
     };
-  }, [agentId]);
+  }, [agentId, refreshSignal]);
 
   function toggleToolkit(toolkit, checked) {
     setNotice('');
@@ -58,6 +70,7 @@ export default function GovernancePanel({ agentId }) {
       setWritePolicy(result.governance?.writePolicy || 'allow');
       if (result.toolkits) setToolkits(result.toolkits);
       setNotice('Governance saved.');
+      if (onRefresh) onRefresh();
     } catch (err) {
       setError(err.response?.data?.error || err.message || 'Could not save governance.');
     } finally {
@@ -138,7 +151,7 @@ export default function GovernancePanel({ agentId }) {
             </div>
             {writePolicy === 'confirm' && (
               <p className="mt-2 text-sm text-ink-muted">
-                Confirm currently blocks writes with a notice, because chat has no approval prompt yet.
+                Confirm blocks writes in chat — an approval prompt is not available yet, so writes are blocked with a notice rather than confirmed.
               </p>
             )}
           </div>
@@ -148,10 +161,15 @@ export default function GovernancePanel({ agentId }) {
               type="button"
               onClick={handleSave}
               className="nx-btn-primary shrink-0"
-              disabled={saving}
+              disabled={saving || loadFailed || !hasLoaded}
             >
               {saving ? 'Saving…' : 'Save'}
             </button>
+            {loadFailed && (
+              <span className="text-sm text-ink-muted">
+                Save is disabled until governance loads successfully.
+              </span>
+            )}
           </div>
         </>
       )}

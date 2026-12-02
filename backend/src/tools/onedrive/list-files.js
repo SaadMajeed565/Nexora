@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'onedrive',
   name: 'List files',
+  write: false,
   description: 'Lists files in OneDrive (the root folder, or a given folder).',
   input: z.object({
     folderId: z.string().optional(),

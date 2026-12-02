@@ -19,6 +19,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'shopify',
   name: 'List products',
+  write: false,
   description: 'Lists products in a Shopify store.',
   input: z.object({
     limit: z.number().int().min(1).max(250).optional().default(20),
@@ -33,9 +34,9 @@ module.exports = {
         'Content-Type': 'application/json',
       },
     });
-    const data = await res.json();
+    const data = await res.json().catch(() => null);
     if (!res.ok) {
-      const msg = typeof data.errors === 'string' ? data.errors : JSON.stringify(data.errors || 'unknown error');
+      const msg = data && typeof data.errors === 'string' ? data.errors : JSON.stringify((data && data.errors) || 'unknown error');
       throw new Error(`shopify: list products failed (${res.status}): ${msg}`);
     }
     const products = (data.products || []).map((p) => ({

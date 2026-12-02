@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'elevenlabs',
   name: 'Text to speech',
+  write: false,
   description: 'Converts text to spoken audio (MP3, base64) with an ElevenLabs voice.',
   input: z.object({
     text: z.string().min(1, 'Text is required'),

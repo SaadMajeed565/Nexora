@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'typeform',
   name: 'List forms',
+  write: false,
   description: 'Lists forms in the Typeform workspace.',
   input: z.object({
     limit: z.number().int().min(1).max(200).optional().default(20),

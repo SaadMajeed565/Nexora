@@ -22,6 +22,7 @@ function authHeader({ username, appPassword }) {
 module.exports = {
   toolkit: 'wordpress',
   name: 'List posts',
+  write: false,
   description: 'Lists posts on a WordPress site.',
   input: z.object({
     limit: z.number().int().min(1).max(100).default(20),

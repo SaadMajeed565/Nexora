@@ -14,6 +14,7 @@ function getCredentials(credentials) {
 module.exports = {
   toolkit: 'trello',
   name: 'Get board lists',
+  write: false,
   description: 'Lists the lists on a Trello board.',
   input: z.object({
     boardId: z.string().min(1, 'A board ID is required'),

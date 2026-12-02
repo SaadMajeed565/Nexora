@@ -13,7 +13,11 @@ export default function AgentDetail() {
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [fallback, setFallback] = useState('');
+  // F13: separate error states — the agent fetch and the workspaces
+  // fetch fail independently and are shown next to their own section.
   const [error, setError] = useState('');
+  const [agentError, setAgentError] = useState('');
+  const [workspacesError, setWorkspacesError] = useState('');
   const [adopting, setAdopting] = useState(false);
   const navigate = useNavigate();
 
@@ -24,14 +28,16 @@ export default function AgentDetail() {
         setName(a.name);
         setDescription(a.description);
         setFallback(a.fallback);
+        setAgentError('');
       })
-      .catch(() => setError('Could not load the agent.'));
+      .catch(() => setAgentError('Could not load the agent.'));
     fetchWorkspaces()
       .then((list) => {
         setWorkspaces(list);
         if (list.length > 0) setWorkspaceId(list[0]._id);
+        setWorkspacesError('');
       })
-      .catch(() => setError('Could not load workspaces.'));
+      .catch(() => setWorkspacesError('Could not load workspaces.'));
   }, [id]);
 
   async function handleAdopt(e) {
@@ -55,7 +61,8 @@ export default function AgentDetail() {
   if (!agent) {
     return (
       <div className="nx-page">
-        <p className="text-sm text-ink-muted">{error || 'Loading agent…'}</p>
+        <p className="text-sm text-ink-muted">{agentError || error || 'Loading agent…'}</p>
+        {workspacesError && <p className="nx-alert-error mt-4">{workspacesError}</p>}
       </div>
     );
   }
@@ -70,6 +77,7 @@ export default function AgentDetail() {
           <Link className="nx-btn-primary" to={`/chat/${agent._id}`}>Chat with agent</Link>
           <Link className="nx-btn-secondary" to="/library">Back to library</Link>
         </div>
+        {agentError && <p className="nx-alert-error mt-4">{agentError}</p>}
         {error && <p className="nx-alert-error mt-4">{error}</p>}
       </header>
 
@@ -107,6 +115,7 @@ export default function AgentDetail() {
       <section>
         <h2 className="font-display text-xl font-bold tracking-tight">Adopt this agent</h2>
         <p className="mt-1 text-sm text-ink-muted">Attach it to a workspace as-is, or customize before adopting.</p>
+        {workspacesError && <p className="nx-alert-error mt-4">{workspacesError}</p>}
         <form onSubmit={handleAdopt} className="nx-panel mt-4 space-y-4 p-6">
           <div>
             <label className="nx-label" htmlFor="workspace">Workspace</label>
